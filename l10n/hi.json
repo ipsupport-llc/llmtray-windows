@@ -347,6 +347,7 @@
  "Temporary chat: not saved": "अस्थायी चैट: सहेजा नहीं गया",
  "Text and images.": "पाठ और चित्र।",
  "Text and images. Needs 16 GB of GPU or system memory.": "पाठ और चित्र। 16 GB GPU या सिस्टम मेमोरी की आवश्यकता है।",
+ "Text and images. Needs 40 GB of GPU or system memory.": "पाठ और चित्र। 40 GB GPU या सिस्टम मेमोरी की आवश्यकता है।",
  "That can't be a note: no links, file paths or keys, and at most 160 characters.": "यह नोट नहीं हो सकता: कोई लिंक, फ़ाइल पाथ या कीज़ नहीं, और अधिकतम 160 अक्षर।",
  "That config couldn't be read: {0}": "उस कॉन्फ़िग को पढ़ा नहीं जा सका: {0}",
  "That folder can't be allowed: it's a drive, your whole user folder or a system folder. Pick a folder in it.": "उस फ़ोल्डर को अनुमति नहीं दी जा सकती: यह एक ड्राइव, आपका पूरा उपयोगकर्ता फ़ोल्डर या एक सिस्टम फ़ोल्डर है। इसमें से कोई फ़ोल्डर चुनें।",

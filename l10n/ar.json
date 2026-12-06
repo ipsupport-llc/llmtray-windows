@@ -347,6 +347,7 @@
  "Temporary chat: not saved": "دردشة مؤقتة: غير محفوظة",
  "Text and images.": "نصوص وصور.",
  "Text and images. Needs 16 GB of GPU or system memory.": "نصوص وصور. يتطلب 16 جيجابايت من ذاكرة GPU أو النظام.",
+ "Text and images. Needs 40 GB of GPU or system memory.": "نصوص وصور. يتطلب 40 جيجابايت من ذاكرة GPU أو النظام.",
  "That can't be a note: no links, file paths or keys, and at most 160 characters.": "لا يمكن أن تكون هذه ملاحظة: لا روابط، ولا مسارات ملفات أو مفاتيح، وبحد أقصى 160 حرفًا.",
  "That config couldn't be read: {0}": "تعذر قراءة هذا التكوين: {0}",
  "That folder can't be allowed: it's a drive, your whole user folder or a system folder. Pick a folder in it.": "لا يمكن السماح بهذا المجلد: إنه قرص، أو مجلد المستخدم بأكمله أو مجلد نظام. اختر مجلداً داخله.",

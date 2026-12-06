@@ -347,6 +347,7 @@
  "Temporary chat: not saved": "צ'אט זמני: לא נשמר",
  "Text and images.": "טקסט ותמונות.",
  "Text and images. Needs 16 GB of GPU or system memory.": "טקסט ותמונות. דורש 16 GB זיכרון GPU או מערכת.",
+ "Text and images. Needs 40 GB of GPU or system memory.": "טקסט ותמונות. דורש 40 GB זיכרון GPU או מערכת.",
  "That can't be a note: no links, file paths or keys, and at most 160 characters.": "זה לא יכול להיות פתק: אין קישורים, נתיבי קבצים או מפתחות, ולפחות 160 תווים לכל היותר.",
  "That config couldn't be read: {0}": "לא ניתן לקרוא את התצורה הזו: {0}",
  "That folder can't be allowed: it's a drive, your whole user folder or a system folder. Pick a folder in it.": "לא ניתן לאפשר את התיקייה הזו: זו כונן, כל תיקיית המשתמש שלך או תיקיית מערכת. בחר תיקייה בתוכה.",
