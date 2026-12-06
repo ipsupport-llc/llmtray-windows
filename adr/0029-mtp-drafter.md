@@ -66,5 +66,12 @@ and its result, and a picture.
 - Their own `--spec-type draft-mtp` in the extra arguments stays in the
   retry without our drafter: a model without MTP layers then fails that
   too. It's their setting.
+- With the setting on, a device that fails to load the model is tried
+  twice (with and without the drafter) before the next one: a slower
+  failure, never a model that doesn't run.
+- A drafter whose download couldn't start (its source unreachable) is
+  tried again at the next start of the app, not on every request.
+- A value in the extra arguments that reads like a drafter flag (`-md`)
+  counts as one.
 - Only featured models get a drafter downloaded. A drafter placed by hand
   beside any model is used when the setting is on.

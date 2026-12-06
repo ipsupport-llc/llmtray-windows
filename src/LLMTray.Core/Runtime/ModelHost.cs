@@ -423,8 +423,9 @@ public sealed class ModelHost : IAsyncDisposable
                 }
                 catch (Exception e)
                 {
+                    // The program itself didn't start: without the drafter it wouldn't either. The next device.
                     lastError = $"llama-server ({attempt.Where}) didn't start: {e.Message}";
-                    continue;
+                    break;
                 }
                 var baseUri = new Uri($"http://127.0.0.1:{port}");
                 string? error;

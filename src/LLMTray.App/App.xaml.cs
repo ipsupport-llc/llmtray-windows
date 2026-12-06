@@ -595,8 +595,8 @@ public partial class App : Application
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
-            // Asked again at the next load or profile change.
-            draftsFetched.Remove(model.FullPath);
+            // Not asked again in this run: the host's state changes with every request, and a source
+            // that's down would be asked each time. The next start of the app tries again.
         }
     }
 
