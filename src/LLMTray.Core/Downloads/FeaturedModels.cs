@@ -14,6 +14,7 @@ public sealed record KaggleRef(string Handle);
 /// </summary>
 /// <param name="MinMemoryGB">Memory (GPU or system) it needs to run well.</param>
 /// <param name="RecommendedFor">The memory tiers it's the first pick for (Setup.MemoryTier).</param>
+/// <param name="Draft">Its MTP drafter (adr/0029): downloaded only for a profile that has speculative decoding on.</param>
 public sealed record FeaturedModel(
     string Title,
     string Note,
@@ -24,8 +25,21 @@ public sealed record FeaturedModel(
     HuggingFaceRef? HuggingFace,
     KaggleRef? Kaggle,
     int MinMemoryGB = 0,
-    IReadOnlyList<int>? RecommendedFor = null)
+    IReadOnlyList<int>? RecommendedFor = null,
+    FeaturedFile? Draft = null)
 {
+    /// <summary>The download queue's title for its drafter.</summary>
+    public string DraftTitle => $"{Title}: MTP drafter";
+
+    /// <summary>Its drafter alone, into the model's folder, size and SHA-256 checked.</summary>
+    public async Task<DownloadJob?> DraftJobAsync(IModelSource source, string root, CancellationToken cancellationToken)
+    {
+        if (Draft is not { } d) return null;
+        var repo = Repository(source.Kind);
+        var url = await source.FileUrlAsync(repo, d.Name, cancellationToken).ConfigureAwait(false);
+        return new DownloadJob(DraftTitle, [new DownloadItem(url, Inside(root, Path.Combine(Folder, d.Name)), d.Size, d.Sha256, $"{repo}/{d.Name}")]);
+    }
+
     public long TotalSize => File.Size + (Projector?.Size ?? 0);
 
     public bool IsOn(DownloadSource source) => source switch
@@ -81,6 +95,18 @@ public static class FeaturedModels
     static readonly Lazy<IReadOnlyList<FeaturedModel>> all = new(Load);
 
     public static IReadOnlyList<FeaturedModel> All => all.Value;
+
+    /// <summary>The featured model a downloaded file is, by its folder and file name.</summary>
+    public static FeaturedModel? Of(Models.ModelEntry model) =>
+        All.FirstOrDefault(f => string.Equals(f.Folder, model.Folder, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(f.File.Name, Path.GetFileName(model.FullPath), StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The featured model whose MTP drafter this model needs fetched: speculative decoding on in
+    /// its profile, a drafter known for it, and none beside it yet (adr/0029). Null otherwise.
+    /// </summary>
+    public static FeaturedModel? DraftToFetch(bool mtpOn, Models.ModelEntry model) =>
+        mtpOn && model.DraftPath is null && Of(model) is { Draft: not null } featured ? featured : null;
 
     static IReadOnlyList<FeaturedModel> Load()
     {

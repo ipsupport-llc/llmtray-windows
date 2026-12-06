@@ -38,6 +38,19 @@ public sealed class ModelCatalogTests : IDisposable
     }
 
     [Fact]
+    public void DrafterIsAttachedNotListed()
+    {
+        // adr/0029: our repositories name the MTP drafter mtp-<model>-<quant>.gguf, beside the model.
+        Touch("org/q4-GGUF/Qwen4-35B-A3B-small.gguf");
+        Touch("org/q4-GGUF/mmproj-Qwen4-35B-A3B-Q8_0.gguf");
+        var mtp = Touch("org/q4-GGUF/mtp-Qwen4-35B-A3B-Q8_0.gguf");
+        var model = Assert.Single(ModelCatalog.Scan(root).Models);
+        Assert.Equal("Qwen4-35B-A3B-small", model.Name);
+        Assert.Equal(mtp, model.DraftPath);
+        Assert.EndsWith("mmproj-Qwen4-35B-A3B-Q8_0.gguf", model.ProjectorPath);
+    }
+
+    [Fact]
     public void SplitModelIsOneEntryWithAllShards()
     {
         Touch("org/big-GGUF/big-Q4_K_M-00001-of-00002.gguf", 100);

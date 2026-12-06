@@ -26,6 +26,7 @@ and why.
 | [0026](0026-usage-statistics.md) | Usage statistics of the API (Mac Usage tab): requests and tokens per model, client and day, off until turned on, kept on this PC only; read from llama-server's `timings` / the answer's `usage` as the proxy passes it on (accepted) |
 | [0027](0027-api-key-and-network.md) | An API key and the API on the local network (Mac #388): both off by default; on Windows the network only with the key required |
 | [0028](0028-gpu-choice.md) | Which graphics card runs the model: Automatic, one card, all cards, or CPU only, saved by name, with a fallback chain card → other cards → CPU, also after a card is lost while running (accepted) |
+| [0029](0029-mtp-drafter.md) | Speculative decoding with a model's MTP drafter (`mtp-*.gguf` beside it): a profile setting, off by default; the drafter is downloaded only when it's on; a drafter that doesn't load is left out (accepted) |
 | [0016](0016-folder-tools.md) | Folder tools (Mac adr/0014): granted folders only, every change approved item by item, Recycle Bin, journal and Undo (accepted) |
 
 New ADR: next number, one topic, the decision first, then why.

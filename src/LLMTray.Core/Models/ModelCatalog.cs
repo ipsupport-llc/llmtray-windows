@@ -35,12 +35,14 @@ public sealed partial class ModelCatalog
             .Select(path => new FileInfo(path))
             .ToList();
 
-        var found = new List<(string Stem, string Relative, string Full, string? Projector, long Size)>();
+        var found = new List<(string Stem, string Relative, string Full, string? Projector, long Size, string? Draft)>();
         foreach (var group in files.GroupBy(f => f.DirectoryName ?? "", StringComparer.OrdinalIgnoreCase))
         {
             var projectors = group.Where(f => IsProjector(f.Name)).OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase).ToList();
             var projector = projectors.FirstOrDefault()?.FullName;
-            foreach (var file in group.Where(f => !IsProjector(f.Name)))
+            // An MTP drafter is the folder's model's, not a model to chat with (adr/0029).
+            var draft = group.Where(f => IsDraft(f.Name)).OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase).FirstOrDefault()?.FullName;
+            foreach (var file in group.Where(f => !IsProjector(f.Name) && !IsDraft(f.Name)))
             {
                 var shard = ShardPattern().Match(file.Name);
                 string stem;
@@ -58,7 +60,7 @@ public sealed partial class ModelCatalog
                     stem = Path.GetFileNameWithoutExtension(file.Name);
                 }
                 var relative = Path.GetRelativePath(root, file.FullName).Replace('\\', '/');
-                found.Add((stem, relative, file.FullName, projector, size));
+                found.Add((stem, relative, file.FullName, projector, size, draft));
             }
         }
 
@@ -71,7 +73,7 @@ public sealed partial class ModelCatalog
         var models = found
             .Select(f => new ModelEntry(
                 duplicates.Contains(f.Stem) ? WithoutExtension(f.Relative) : f.Stem,
-                f.Relative, f.Full, f.Projector, f.Size))
+                f.Relative, f.Full, f.Projector, f.Size, f.Draft))
             .OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
         return new ModelCatalog(root, models);
@@ -137,6 +139,10 @@ public sealed partial class ModelCatalog
 
     static bool IsProjector(string fileName) =>
         fileName.Contains("mmproj", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>An MTP drafter, as our GGUF repositories name it: <c>mtp-&lt;model&gt;-&lt;quant&gt;.gguf</c>.</summary>
+    public static bool IsDraft(string fileName) =>
+        fileName.StartsWith("mtp-", StringComparison.OrdinalIgnoreCase);
 
     static string WithoutExtension(string relative) =>
         relative.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) ? relative[..^5] : relative;

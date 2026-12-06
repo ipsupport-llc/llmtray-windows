@@ -50,6 +50,20 @@ public sealed class ProfileTests : IDisposable
     }
 
     [Fact]
+    public void SpeculativeDecodingIsOffUntilTurnedOn()
+    {
+        // adr/0029: off by default; on, the launch takes the model's drafter if it's there.
+        var m = Manager();
+        var model = new LLMTray.Core.Models.ModelEntry("a", "org/a/a.gguf", @"C:\models\org\a\a.gguf", null, 1, @"C:\models\org\a\mtp-a.gguf");
+        Assert.False(m.ResolvedFor(model.FullPath).MtpDrafter);
+        Assert.Null(m.ResolvedFor(model.FullPath).OptionsFor(model).Draft);
+        m.Update(Profile.DefaultId, p => p.Launch.MtpDrafter = true);
+        Assert.Equal(model.DraftPath, m.ResolvedFor(model.FullPath).OptionsFor(model).Draft);
+        // On, but no drafter beside it yet: launched without, and the options change once it arrives.
+        Assert.Null(m.ResolvedFor(model.FullPath).OptionsFor(model with { DraftPath = null }).Draft);
+    }
+
+    [Fact]
     public void HandWrittenAndMacFilesLoadAndKeepWhatTheyDontUse()
     {
         Directory.CreateDirectory(root);

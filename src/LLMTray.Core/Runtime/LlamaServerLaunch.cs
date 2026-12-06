@@ -8,7 +8,8 @@ namespace LLMTray.Core.Runtime;
 /// <param name="KvCacheType">f16, q8_0 or q4_0 for the K and V caches.</param>
 /// <param name="Parallel">Requests answered at once; 0: llama-server's own choice.</param>
 /// <param name="ExtraArguments">More flags as the user wrote them, last.</param>
-public sealed record ServerOptions(int ContextSize = 0, string KvCacheType = "f16", int Parallel = 0, string ExtraArguments = "");
+/// <param name="Draft">The MTP drafter to speculate with (adr/0029), or null.</param>
+public sealed record ServerOptions(int ContextSize = 0, string KvCacheType = "f16", int Parallel = 0, string ExtraArguments = "", string? Draft = null);
 
 /// <summary>The llama-server command line for one model (adr/0001).</summary>
 public static class LlamaServerLaunch
@@ -54,8 +55,15 @@ public static class LlamaServerLaunch
         {
             args.AddRange(["--log-file", logFile]);
         }
+        var extra = CommandLine.Split(options.ExtraArguments);
+        // The model's MTP drafter, all of it on the GPU, three tokens ahead (adr/0029): measured on
+        // Qwen 4, x1.57 on code, x1.22 on prose. Extra arguments that choose a drafter themselves win.
+        if (options.Draft is { } draft && !extra.Any(a => a is "--model-draft" or "-md" or "--spec-type"))
+        {
+            args.AddRange(["--spec-type", "draft-mtp", "--model-draft", draft, "-ngld", "999", "--spec-draft-n-max", "3"]);
+        }
         // Last, as written: a conflicting flag there is the user's call.
-        args.AddRange(CommandLine.Split(options.ExtraArguments));
+        args.AddRange(extra);
         // The key goes in the environment, not on the command line, where
         // any local process could read it.
         var env = new Dictionary<string, string> { [ApiKeyVariable] = apiKey };

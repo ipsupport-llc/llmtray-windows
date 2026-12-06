@@ -258,7 +258,12 @@ public partial class App : Application
 
         Profiles = new LLMTray.Core.Profiles.ProfileManager(
             new LLMTray.Core.Profiles.ProfileStore(Path.Combine(DataFolder, "profiles")), () => Settings.ContextSize);
-        Profiles.Changed += () => dispatcher.TryEnqueue(() => ProfilesChanged?.Invoke());
+        Profiles.Changed += () => dispatcher.TryEnqueue(() =>
+        {
+            ProfilesChanged?.Invoke();
+            // Speculative decoding turned on for the loaded model: its drafter is fetched now.
+            if (Host?.State.Model is { } loaded) FetchDraft(loaded);
+        });
         var webFetch = new LLMTray.Core.Tools.WebFetch(Web,
             $"LLMTray-Windows/{typeof(App).Assembly.GetName().Version?.ToString(3) ?? "dev"} (https://github.com/ipsupport-llc/llmtray-windows)");
         Tools = new LLMTray.Core.Tools.ToolBox(LLMTray.Core.Tools.ToolCatalog.MakeTools(), enabled =>
@@ -285,7 +290,8 @@ public partial class App : Application
         McpSignIn.Changed += () => dispatcher.TryEnqueue(() => McpChanged?.Invoke());
         mcpStore.Changed += () => dispatcher.TryEnqueue(() => McpChanged?.Invoke());
         var runtimeRoot = RuntimeRoot;
-        Host = new ModelHost(launcher, () => LlamaRuntime.Find(runtimeRoot), m => Profiles.ResolvedFor(m.FullPath).ServerOptions,
+        // The model as the folder has it now: a drafter downloaded since it was listed counts (adr/0029).
+        Host = new ModelHost(launcher, () => LlamaRuntime.Find(runtimeRoot), m => Profiles.ResolvedFor(m.FullPath).OptionsFor(Fresh(m)),
             Path.Combine(DataFolder, "logs"), deviceChoice: () => Settings.RunOn);
         // The state is read again when the UI thread gets to it: events from
         // different threads can arrive out of order.
@@ -549,14 +555,43 @@ public partial class App : Application
     /// </summary>
     public bool RestartNeeded =>
         Host.State is { Status: HostStatus.Running, Model: { } model } && Host.RunningOptions is { } running
-        && running != Profiles.ResolvedFor(model.FullPath).ServerOptions;
+        && running != Profiles.ResolvedFor(model.FullPath).OptionsFor(Fresh(model));
+
+    /// <summary>The model as the models folder lists it now (its drafter may have arrived since), else as given.</summary>
+    ModelEntry Fresh(ModelEntry model) =>
+        Library.Current.Models.FirstOrDefault(m => string.Equals(m.FullPath, model.FullPath, StringComparison.OrdinalIgnoreCase)) ?? model;
+
+    readonly HashSet<string> draftsFetched = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The MTP drafter a model's profile asks for and the folder lacks (adr/0029): queued once per
+    /// run of the app, from the download source chosen in Settings when the model is there. The model
+    /// runs without it meanwhile; once it's in, the window offers the restart that uses it.
+    /// </summary>
+    async void FetchDraft(ModelEntry model)
+    {
+        var featured = LLMTray.Core.Downloads.FeaturedModels.DraftToFetch(Profiles.ResolvedFor(model.FullPath).MtpDrafter, Fresh(model));
+        if (featured is null || Downloads.Has(featured.DraftTitle) || !draftsFetched.Add(featured.DraftTitle)) return;
+        var source = featured.IsOn(Settings.DownloadSource) ? Settings.DownloadSource
+            : featured.IsOn(DownloadSource.HuggingFace) ? DownloadSource.HuggingFace : DownloadSource.Kaggle;
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            if (await featured.DraftJobAsync(Sources[source], ModelsFolder, timeout.Token) is { } job) Downloads.Enqueue(job);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            // Asked again at the next load or profile change.
+            draftsFetched.Remove(featured.DraftTitle);
+        }
+    }
 
     public async Task RestartAsync()
     {
         if (Host.State is not { Status: HostStatus.Running, Model: { } model }) return;
         try
         {
-            await Host.RestartAsync(model);
+            await Host.RestartAsync(Fresh(model));
         }
         catch (ModelLoadException)
         {
@@ -651,6 +686,7 @@ public partial class App : Application
 
     void OnHostChanged(HostState state)
     {
+        if (state.Status is HostStatus.Loading or HostStatus.Running && state.Model is { } loading) FetchDraft(loading);
         if (state.Status == HostStatus.Running && state.Model is { } model && Settings.LastModel != model.RelativePath)
         {
             UpdateSettings(Settings with { LastModel = model.RelativePath });
