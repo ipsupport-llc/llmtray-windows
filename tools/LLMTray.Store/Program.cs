@@ -104,7 +104,7 @@ static async Task SubmitAsync(string app, string package, IReadOnlyDictionary<st
         await Retrying("sign-in", () => TokenAsync(http, Env("PARTNER_CENTER_TENANT_ID"), Env("PARTNER_CENTER_CLIENT_ID"), Env("PARTNER_CENTER_CLIENT_SECRET"))));
     // The commit after a long upload: a dropped connection (v0.1.12's run) mustn't leave a finished
     // submission uncommitted. Whether a commit whose answer was lost was taken is read from its status
-    // (six looks, 20 s apart) before another is sent, and only a status of PendingCommit sends one.
+    // (every 20 s for about two minutes) before another is sent, and only a last look of PendingCommit sends one.
     var statusUrl = $"{root}/submissions/{id}/status";
     for (var attempt = 1; ; attempt++)
     {
@@ -124,12 +124,14 @@ static async Task SubmitAsync(string app, string package, IReadOnlyDictionary<st
         }
     }
     // Committing checks the submission; certification itself takes hours to days and isn't waited for.
-    for (var wait = 0; ; wait++)
+    // 30 minutes by the clock, well inside the hour the token minted before the commit lasts.
+    var checking = System.Diagnostics.Stopwatch.StartNew();
+    while (true)
     {
         var state = await Retrying("status", () => JsonAsync(http, HttpMethod.Get, $"{root}/submissions/{id}/status"));
         var status = (string?)state["status"] ?? "";
         // Before the commit is taken up, and while it's checked: wait.
-        if (status is "CommitStarted" or "PendingCommit" or "None" && wait < 60)
+        if (status is "CommitStarted" or "PendingCommit" or "None" && checking.Elapsed < TimeSpan.FromMinutes(30))
         {
             await Task.Delay(TimeSpan.FromSeconds(30));
             continue;
@@ -188,23 +190,35 @@ static async Task UploadAsync(string upload, string file)
 }
 
 /// <summary>
-/// Whether the submission's commit was taken: true once its status moves on from PendingCommit,
-/// false when it still says PendingCommit after six looks 20 s apart, null when it never said
-/// anything else that's known (no status, an empty one).
+/// Whether the submission's commit was taken, looked at every 20 s for about two minutes by the
+/// clock: true once its status is past PendingCommit (anything but PendingCommit, None or
+/// nothing), false only when the last look still said PendingCommit, null when the last look
+/// said nothing known (None, no status, a failed read): then nothing is sent again.
 /// </summary>
 static async Task<bool?> TakenAsync(HttpClient http, string statusUrl)
 {
     bool? taken = null;
-    for (var look = 0; look < 6; look++)
+    var looking = System.Diagnostics.Stopwatch.StartNew();
+    while (looking.Elapsed < TimeSpan.FromMinutes(2))
     {
         await Task.Delay(TimeSpan.FromSeconds(20));
-        var seen = await Retrying("status", () => JsonAsync(http, HttpMethod.Get, statusUrl));
-        switch ((string?)seen["status"])
+        string? status;
+        try
         {
-            case null or "":
-                break;
-            case "PendingCommit" or "None":
+            status = (string?)(await JsonAsync(http, HttpMethod.Get, statusUrl))["status"];
+        }
+        catch (Exception e) when (Transient(e))
+        {
+            taken = null;
+            continue;
+        }
+        switch (status)
+        {
+            case "PendingCommit":
                 taken = false;
+                break;
+            case null or "" or "None":
+                taken = null;
                 break;
             default:
                 return true;
