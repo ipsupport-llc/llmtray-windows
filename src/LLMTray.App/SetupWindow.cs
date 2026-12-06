@@ -50,8 +50,9 @@ sealed class SetupWindow : Window
     long gpuMemory;
     bool finished;
     readonly HashSet<string> requested = [];
-    // Opened for a PC with nothing to chat with yet (a fresh install, or back without a model): the chat comes next.
-    readonly bool firstRun = SetupWizard.OpensAtStart(App.Current.Settings, App.Current.Library.Current.Models.Count, App.Current.Downloads.State.IsActive);
+    // Opened at start for a PC with nothing to chat with yet (a fresh install, or back without a model): the chat
+    // comes next. Opened later from the menu, closing just closes.
+    readonly bool firstRun = SetupWizard.ShouldOpen(App.Current.Settings) || App.Current.SetupAtStart;
     // How things were when it opened: Skip puts a step back to them.
     readonly string openedFolder = App.Current.ModelsFolder;
     readonly HashSet<string> openedTools = [];

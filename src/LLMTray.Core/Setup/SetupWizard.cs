@@ -18,10 +18,11 @@ public static class SetupWizard
     /// <summary>
     /// Whether the app opens with the wizard: a fresh install, or one whose wizard was closed
     /// without a model and that still has none (back a week later, nothing to chat with), unless
-    /// a model is on its way.
+    /// a model is on its way or the models folder isn't there (a drive not plugged in: its models
+    /// are only out of reach).
     /// </summary>
-    public static bool OpensAtStart(AppSettings settings, int models, bool downloading) =>
-        ShouldOpen(settings) || (models == 0 && !downloading);
+    public static bool OpensAtStart(AppSettings settings, int models, bool downloading, bool folderThere) =>
+        ShouldOpen(settings) || (models == 0 && !downloading && folderThere);
 
     /// <summary>
     /// The PC's tier by its memory, as on the Mac (its RAM there; here the
