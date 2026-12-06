@@ -101,7 +101,8 @@ static async Task SubmitAsync(string app, string package, IReadOnlyDictionary<st
     http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
         await Retrying("sign-in", () => TokenAsync(http, Env("PARTNER_CENTER_TENANT_ID"), Env("PARTNER_CENTER_CLIENT_ID"), Env("PARTNER_CENTER_CLIENT_SECRET"))));
     // The commit after a long upload: a dropped connection (v0.1.12's run) mustn't leave a finished
-    // submission uncommitted. Whether the lost one was taken is read from its status before trying again.
+    // submission uncommitted. Whether a commit whose answer was lost was taken is read from the status,
+    // for up to two minutes, before another is sent; a 409 to that one means the first was taken.
     for (var attempt = 1; ; attempt++)
     {
         try
@@ -109,12 +110,16 @@ static async Task SubmitAsync(string app, string package, IReadOnlyDictionary<st
             await JsonAsync(http, HttpMethod.Post, $"{root}/submissions/{id}/commit");
             break;
         }
-        catch (HttpRequestException e) when (Transient(e) && attempt < 4)
+        catch (Exception e) when (Transient(e))
         {
             Console.WriteLine($"commit: {e.Message}; checking whether it was taken");
-            await Task.Delay(TimeSpan.FromSeconds(20 * attempt));
-            var seen = await Retrying("status", () => JsonAsync(http, HttpMethod.Get, $"{root}/submissions/{id}/status"));
-            if ((string?)seen["status"] is not (null or "" or "PendingCommit" or "None")) break;
+            if (await TakenAsync(http, $"{root}/submissions/{id}/status")) break;
+            if (attempt >= 4) throw;
+        }
+        catch (HttpRequestException e) when (attempt > 1 && e.StatusCode == System.Net.HttpStatusCode.Conflict)
+        {
+            Console.WriteLine("commit: the earlier one was taken after all");
+            break;
         }
     }
     // Committing checks the submission; certification itself takes hours to days and isn't waited for.
@@ -179,6 +184,18 @@ static async Task UploadAsync(string upload, string file)
     using var done = await plain.SendAsync(commit);
     if (!done.IsSuccessStatusCode) throw new HttpRequestException($"upload: block list: {(int)done.StatusCode}");
     Console.WriteLine($"uploaded {ids.Count} blocks");
+}
+
+/// <summary>Whether the submission's commit was taken: its status moved on from PendingCommit within about two minutes.</summary>
+static async Task<bool> TakenAsync(HttpClient http, string statusUrl)
+{
+    for (var look = 0; look < 6; look++)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(20));
+        var seen = await Retrying("status", () => JsonAsync(http, HttpMethod.Get, statusUrl));
+        if ((string?)seen["status"] is not (null or "" or "PendingCommit" or "None")) return true;
+    }
+    return false;
 }
 
 /// <summary>A dropped connection, a timeout or a 5xx: worth another try. A 4xx is an answer.</summary>
