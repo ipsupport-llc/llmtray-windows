@@ -12,19 +12,26 @@ Mac adr/0005's "MTP drafter" launch setting, off by default here.
 - **The drafter is a file beside the model.** Our GGUF repositories name it
   `mtp-<model>-<quant>.gguf` (Qwen 4: `mtp-Qwen4-35B-A3B-Q8_0.gguf`, 2 GB).
   The models folder lists it with its model, like a projector, never as a
-  model of its own.
+  model of its own: with the models whose names begin with its model part
+  (both Qwen 4 quants share one drafter; another model in the folder
+  doesn't take it). Deleting the last model that uses it deletes it too.
 - **Downloaded only when asked for.** A featured model may name its drafter
   (`draft` in `featured-models.json`, pinned by size and SHA-256 like the
   model). It is fetched only when the profile the model runs under has the
   setting on and the file isn't there yet: at the model's load, or when
   the setting is turned on while it runs. It is fetched once per run of the
-  app, as its own row in the download queue and from the chosen source when
-  the model is there. The model runs without it meanwhile. When the
+  app, as its own row in the download queue, from the chosen source when
+  the model is there, into the folder the model's file is in. The model
+  runs without it meanwhile. When the
   drafter arrives, the launch options differ from the running ones, so the
   window offers the restart that uses it.
 - **The launch.** The arguments are `--spec-type draft-mtp --model-draft <file> -ngld 999
   --spec-draft-n-max 3`. They are left out when the extra server arguments
-  choose a drafter themselves (`--model-draft`, `-md`, `--spec-type`).
+  choose a drafter or a kind of speculation themselves: `-md`,
+  `--model-draft`, `--spec-draft-model`, `-hfd`, `-hfrd`,
+  `--hf-repo-draft`, `--spec-draft-hf` or `--spec-type`, long flags also
+  with `_` or `=value`. Then the model's drafter isn't part of the launch
+  options either: no retry without it, and no restart when it arrives.
 - **Never in the model's way.** If the server doesn't come up with the
   drafter on a device, the same device is tried without it. The status
   says so ("Without the MTP drafter: the model didn't load with it."). The
