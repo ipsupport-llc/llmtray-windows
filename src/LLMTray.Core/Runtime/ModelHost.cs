@@ -71,7 +71,7 @@ public sealed class ModelHost : IAsyncDisposable
     /// <param name="AfterLoss">Loaded again after a server died: dying again stops it for good.</param>
     sealed record Running(ModelEntry Model, LlamaBackend Backend, string? Device, IChildProcess Process, Uri BaseUri, string ApiKey,
         CancellationTokenSource Lifetime, ServerOptions Options, int ContextTokens = 0, bool? Hears = null, string? Note = null, bool AfterLoss = false,
-        string? RunOn = null, bool DraftLeftOut = false);
+        string? RunOn = null, string? DraftLeftOut = null);
 
     /// <param name="probeDevices">Lists a backend's GPUs; <see cref="LlamaDevices.ProbeAsync"/> by default.</param>
     /// <param name="deviceChoice">Settings' "Run models on" (<see cref="DeviceChoice"/>); Automatic by default.</param>
@@ -118,10 +118,10 @@ public sealed class ModelHost : IAsyncDisposable
         get { lock (sync) return running?.Options; }
     }
 
-    /// <summary>The model runs without the drafter its options named: it didn't load with it (adr/0029).</summary>
-    public bool DraftLeftOut
+    /// <summary>The drafter the running model's options named and runs without: it didn't load with it (adr/0029).</summary>
+    public string? DraftLeftOut
     {
-        get { lock (sync) return running?.DraftLeftOut ?? false; }
+        get { lock (sync) return running?.DraftLeftOut; }
     }
 
     /// <summary>
@@ -409,6 +409,8 @@ public sealed class ModelHost : IAsyncDisposable
             // that doesn't load there (an untried backend) never keeps the model from running.
             foreach (var withDraft in launched.Draft is null ? new[] { false } : [true, false])
             {
+                // Quitting while the first try failed: no second server.
+                if (Volatile.Read(ref disposed)) throw new ModelLoadException("LLMTray is quitting.");
                 var tried = withDraft ? launched : launched with { Draft = null };
                 var port = FreePort();
                 var key = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
@@ -440,7 +442,7 @@ public sealed class ModelHost : IAsyncDisposable
                 {
                     var (context, hears) = await PropsAsync(baseUri, key).ConfigureAwait(false);
                     var r = new Running(model, backend, device, process, baseUri, key, new CancellationTokenSource(), tried, context, hears, withDraft || launched.Draft is null ? note : DraftNote(note), afterLoss, choice,
-                        DraftLeftOut: !withDraft && launched.Draft is not null);
+                        DraftLeftOut: withDraft ? null : launched.Draft);
                     lock (sync)
                     {
                         if (disposed)

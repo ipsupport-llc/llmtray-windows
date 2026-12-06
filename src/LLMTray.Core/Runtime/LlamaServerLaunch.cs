@@ -22,7 +22,7 @@ public static class LlamaServerLaunch
 
     /// <summary>
     /// Whether the extra arguments choose a draft model themselves: then the model's own isn't added.
-    /// Long flags count with '_' for '-' and with "=value", as llama.cpp reads them.
+    /// Long flags count with '_' for '-', as llama.cpp reads them.
     /// </summary>
     public static bool ChoosesDrafter(string? extraArguments) => HasFlag(extraArguments, DrafterFlags);
 
@@ -33,7 +33,7 @@ public static class LlamaServerLaunch
 
     static bool HasFlag(string? extraArguments, IReadOnlySet<string> flags) =>
         CommandLine.Split(extraArguments).Any(a =>
-            flags.Contains(a.StartsWith("--", StringComparison.Ordinal) ? a.Split('=', 2)[0].Replace('_', '-') : a));
+            flags.Contains(a.StartsWith("--", StringComparison.Ordinal) ? a.Replace('_', '-') : a));
 
     /// <summary>The environment variable llama-server reads its API key from.</summary>
     public const string ApiKeyVariable = "LLAMA_API_KEY";

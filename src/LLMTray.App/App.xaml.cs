@@ -264,7 +264,7 @@ public partial class App : Application
         {
             ProfilesChanged?.Invoke();
             // Speculative decoding turned on for the loaded model: its drafter is fetched now.
-            if (Host?.State.Model is { } loaded) FetchDraft(loaded);
+            if (Host?.State is { Status: HostStatus.Loading or HostStatus.Running, Model: { } loaded }) FetchDraft(loaded);
         });
         var webFetch = new LLMTray.Core.Tools.WebFetch(Web,
             $"LLMTray-Windows/{typeof(App).Assembly.GetName().Version?.ToString(3) ?? "dev"} (https://github.com/ipsupport-llc/llmtray-windows)");
@@ -561,8 +561,8 @@ public partial class App : Application
         {
             if (Host.State is not { Status: HostStatus.Running, Model: { } model } || Host.RunningOptions is not { } running) return false;
             var wanted = Profiles.ResolvedFor(model.FullPath).OptionsFor(Fresh(model));
-            // A drafter that didn't load here (adr/0029): asking again would fail the same way.
-            if (Host.DraftLeftOut && wanted.Draft is not null) wanted = wanted with { Draft = null };
+            // The drafter that didn't load here (adr/0029): asking again would fail the same way. Another one would be new.
+            if (Host.DraftLeftOut is { } left && string.Equals(wanted.Draft, left, StringComparison.OrdinalIgnoreCase)) wanted = wanted with { Draft = null };
             return running != wanted;
         }
     }
@@ -584,7 +584,8 @@ public partial class App : Application
         var resolved = Profiles.ResolvedFor(model.FullPath);
         var wanted = resolved.MtpDrafter && !LlamaServerLaunch.ChoosesDrafter(resolved.LlamaServerArgs);
         var featured = LLMTray.Core.Downloads.FeaturedModels.DraftToFetch(wanted, Fresh(model));
-        if (featured is null || Downloads.Has(featured.DraftTitle) || !draftsFetched.Add(featured.DraftTitle)) return;
+        // Once per model file (another models folder's copy is another), and not while one is queued.
+        if (featured is null || Downloads.Has(featured.DraftTitle) || !draftsFetched.Add(model.FullPath)) return;
         var source = featured.IsOn(Settings.DownloadSource) ? Settings.DownloadSource
             : featured.IsOn(DownloadSource.HuggingFace) ? DownloadSource.HuggingFace : DownloadSource.Kaggle;
         try
@@ -595,7 +596,7 @@ public partial class App : Application
         catch (Exception e) when (e is not OutOfMemoryException)
         {
             // Asked again at the next load or profile change.
-            draftsFetched.Remove(featured.DraftTitle);
+            draftsFetched.Remove(model.FullPath);
         }
     }
 

@@ -29,7 +29,7 @@ Mac adr/0005's "MTP drafter" launch setting, off by default here.
   --spec-draft-n-max 3`. They are left out when the extra server arguments
   choose a draft model themselves: `-md`, `--model-draft`,
   `--spec-draft-model`, `-hfd`, `-hfrd`, `--hf-repo-draft` or
-  `--spec-draft-hf`, long flags also with `_` or `=value`. Then the
+  `--spec-draft-hf`, long flags also with `_` for `-`. Then the
   model's drafter isn't part of the launch options either: no retry
   without it, no restart when it arrives, and it isn't downloaded. Their
   own `--spec-type` (`draft-mtp,ngram-mod`, say) replaces only ours: the
@@ -61,5 +61,10 @@ and its result, and a picture.
   machine's container had no Vulkan driver. The fallback above covers a
   drafter that doesn't load there. A drafter that loads but is slower isn't
   caught: the setting is off by default for that reason too.
+- A model deleted while its drafter is still downloading leaves the
+  drafter behind once it finishes (it isn't listed, so delete it by hand).
+- Their own `--spec-type draft-mtp` in the extra arguments stays in the
+  retry without our drafter: a model without MTP layers then fails that
+  too. It's their setting.
 - Only featured models get a drafter downloaded. A drafter placed by hand
   beside any model is used when the setting is on.

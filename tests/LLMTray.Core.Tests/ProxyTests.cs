@@ -429,7 +429,7 @@ public sealed class ProxyTests : IAsyncDisposable
         Assert.Equal([true, false], drafts.Plans.Select(p => p.Arguments.Contains("--model-draft")));
         Assert.Equal("Without the MTP drafter: the model didn't load with it.", h.State.Note);
         Assert.Equal(asked with { Draft = null }, h.RunningOptions);
-        Assert.True(h.DraftLeftOut);
+        Assert.Equal(asked.Draft, h.DraftLeftOut);
     }
 
     [Fact]
@@ -442,7 +442,7 @@ public sealed class ProxyTests : IAsyncDisposable
         Assert.Equal(1, drafts.Starts);
         Assert.Contains("--model-draft", drafts.Plans[0].Arguments);
         Assert.Null(h.State.Note);
-        Assert.False(h.DraftLeftOut);
+        Assert.Null(h.DraftLeftOut);
     }
 
     [Fact]

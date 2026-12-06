@@ -47,7 +47,7 @@ public class LaunchTests
 
     [Theory]
     [InlineData("--spec-draft-model x.gguf")]
-    [InlineData("--model_draft=x.gguf")]
+    [InlineData("--model_draft x.gguf")]
     [InlineData("-hfd org/repo")]
     public void ExtraArgumentsThatChooseADrafterWin(string extra)
     {
