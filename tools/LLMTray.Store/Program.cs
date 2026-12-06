@@ -98,12 +98,29 @@ static async Task SubmitAsync(string app, string package, IReadOnlyDictionary<st
     Console.WriteLine("uploaded");
 
     // A token lasts an hour; the upload may have taken much of it.
-    http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await TokenAsync(http, Env("PARTNER_CENTER_TENANT_ID"), Env("PARTNER_CENTER_CLIENT_ID"), Env("PARTNER_CENTER_CLIENT_SECRET")));
-    await JsonAsync(http, HttpMethod.Post, $"{root}/submissions/{id}/commit");
+    http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+        await Retrying("sign-in", () => TokenAsync(http, Env("PARTNER_CENTER_TENANT_ID"), Env("PARTNER_CENTER_CLIENT_ID"), Env("PARTNER_CENTER_CLIENT_SECRET"))));
+    // The commit after a long upload: a dropped connection (v0.1.12's run) mustn't leave a finished
+    // submission uncommitted. Whether the lost one was taken is read from its status before trying again.
+    for (var attempt = 1; ; attempt++)
+    {
+        try
+        {
+            await JsonAsync(http, HttpMethod.Post, $"{root}/submissions/{id}/commit");
+            break;
+        }
+        catch (HttpRequestException e) when (Transient(e) && attempt < 4)
+        {
+            Console.WriteLine($"commit: {e.Message}; checking whether it was taken");
+            await Task.Delay(TimeSpan.FromSeconds(20 * attempt));
+            var seen = await Retrying("status", () => JsonAsync(http, HttpMethod.Get, $"{root}/submissions/{id}/status"));
+            if ((string?)seen["status"] is not (null or "" or "PendingCommit" or "None")) break;
+        }
+    }
     // Committing checks the submission; certification itself takes hours to days and isn't waited for.
     for (var wait = 0; ; wait++)
     {
-        var state = await JsonAsync(http, HttpMethod.Get, $"{root}/submissions/{id}/status");
+        var state = await Retrying("status", () => JsonAsync(http, HttpMethod.Get, $"{root}/submissions/{id}/status"));
         var status = (string?)state["status"] ?? "";
         // Before the commit is taken up, and while it's checked: wait.
         if (status is "CommitStarted" or "PendingCommit" or "None" && wait < 60)
@@ -164,6 +181,31 @@ static async Task UploadAsync(string upload, string file)
     Console.WriteLine($"uploaded {ids.Count} blocks");
 }
 
+/// <summary>A dropped connection, a timeout or a 5xx: worth another try. A 4xx is an answer.</summary>
+static bool Transient(Exception e) => e switch
+{
+    HttpRequestException h => h.StatusCode is null || (int)h.StatusCode >= 500,
+    TaskCanceledException => true,
+    _ => false,
+};
+
+/// <summary>A request that changes nothing (a read, a sign-in), tried up to three times.</summary>
+static async Task<T> Retrying<T>(string what, Func<Task<T>> request)
+{
+    for (var attempt = 1; ; attempt++)
+    {
+        try
+        {
+            return await request();
+        }
+        catch (Exception e) when (Transient(e) && attempt < 3)
+        {
+            Console.WriteLine($"{what}: {e.Message}; trying again");
+            await Task.Delay(TimeSpan.FromSeconds(10 * attempt));
+        }
+    }
+}
+
 static async Task<string> TokenAsync(HttpClient http, string tenant, string client, string secret)
 {
     using var form = new FormUrlEncodedContent(new Dictionary<string, string>
@@ -175,7 +217,7 @@ static async Task<string> TokenAsync(HttpClient http, string tenant, string clie
     });
     using var response = await http.PostAsync($"https://login.microsoftonline.com/{Uri.EscapeDataString(tenant)}/oauth2/token", form);
     var body = await response.Content.ReadAsStringAsync();
-    if (!response.IsSuccessStatusCode) throw new HttpRequestException($"sign-in: {(int)response.StatusCode}: Partner Center refused the credentials");
+    if (!response.IsSuccessStatusCode) throw new HttpRequestException($"sign-in: {(int)response.StatusCode}: Partner Center refused the credentials", null, response.StatusCode);
     return (string?)JsonNode.Parse(body)?["access_token"] ?? throw new HttpRequestException("sign-in: no token");
 }
 
@@ -190,7 +232,7 @@ static async Task<JsonObject> JsonAsync(HttpClient http, HttpMethod method, stri
     {
         // The app has the Developer role (adr/0025); if the Store wants Manager for this, that's what a refusal looks like.
         var hint = (int)response.StatusCode is 401 or 403 ? " (if the Entra app's Partner Center role is Developer, try Manager: adr/0025)" : "";
-        throw new HttpRequestException($"{method} {new Uri(url).AbsolutePath}: {(int)response.StatusCode} {text}{hint}");
+        throw new HttpRequestException($"{method} {new Uri(url).AbsolutePath}: {(int)response.StatusCode} {text}{hint}", null, response.StatusCode);
     }
     return text.Length == 0 ? [] : JsonNode.Parse(text) as JsonObject ?? [];
 }
