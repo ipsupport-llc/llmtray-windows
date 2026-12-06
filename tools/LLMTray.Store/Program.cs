@@ -52,7 +52,9 @@ static async Task SubmitAsync(string app, string package, IReadOnlyDictionary<st
         : [];
     Console.WriteLine(screenshots.Count > 0 ? $"screenshots: {string.Join(", ", screenshots)}" : "screenshots: none given, the published ones stay");
 
-    using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
+    // Partner Center's own calls answer in seconds: a hung one fails in two minutes, not thirty
+    // (the upload has its own client and timeout).
+    using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(2) };
     http.DefaultRequestHeaders.UserAgent.ParseAdd("LLMTray-Store-Submit");
     var token = await TokenAsync(http, Env("PARTNER_CENTER_TENANT_ID"), Env("PARTNER_CENTER_CLIENT_ID"), Env("PARTNER_CENTER_CLIENT_SECRET"));
     http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -101,8 +103,9 @@ static async Task SubmitAsync(string app, string package, IReadOnlyDictionary<st
     http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
         await Retrying("sign-in", () => TokenAsync(http, Env("PARTNER_CENTER_TENANT_ID"), Env("PARTNER_CENTER_CLIENT_ID"), Env("PARTNER_CENTER_CLIENT_SECRET"))));
     // The commit after a long upload: a dropped connection (v0.1.12's run) mustn't leave a finished
-    // submission uncommitted. Whether a commit whose answer was lost was taken is read from the status,
-    // for up to two minutes, before another is sent; a 409 to that one means the first was taken.
+    // submission uncommitted. Whether a commit whose answer was lost was taken is read from its status
+    // (six looks, 20 s apart) before another is sent, and only a status of PendingCommit sends one.
+    var statusUrl = $"{root}/submissions/{id}/status";
     for (var attempt = 1; ; attempt++)
     {
         try
@@ -110,16 +113,14 @@ static async Task SubmitAsync(string app, string package, IReadOnlyDictionary<st
             await JsonAsync(http, HttpMethod.Post, $"{root}/submissions/{id}/commit");
             break;
         }
-        catch (Exception e) when (Transient(e))
+        catch (Exception e) when (Transient(e) || (attempt > 1 && e is HttpRequestException { StatusCode: System.Net.HttpStatusCode.Conflict }))
         {
+            // A 409 to a repeated commit may be the earlier one taken, or a real refusal: the status tells.
             Console.WriteLine($"commit: {e.Message}; checking whether it was taken");
-            if (await TakenAsync(http, $"{root}/submissions/{id}/status")) break;
-            if (attempt >= 4) throw;
-        }
-        catch (HttpRequestException e) when (attempt > 1 && e.StatusCode == System.Net.HttpStatusCode.Conflict)
-        {
-            Console.WriteLine("commit: the earlier one was taken after all");
-            break;
+            var taken = await TakenAsync(http, statusUrl);
+            if (taken == true) break;
+            if (taken is null) throw new InvalidOperationException($"submission {id}: its status didn't say whether the commit was taken: see Partner Center", e);
+            if (attempt >= 4 || !Transient(e)) throw;
         }
     }
     // Committing checks the submission; certification itself takes hours to days and isn't waited for.
@@ -186,16 +187,30 @@ static async Task UploadAsync(string upload, string file)
     Console.WriteLine($"uploaded {ids.Count} blocks");
 }
 
-/// <summary>Whether the submission's commit was taken: its status moved on from PendingCommit within about two minutes.</summary>
-static async Task<bool> TakenAsync(HttpClient http, string statusUrl)
+/// <summary>
+/// Whether the submission's commit was taken: true once its status moves on from PendingCommit,
+/// false when it still says PendingCommit after six looks 20 s apart, null when it never said
+/// anything else that's known (no status, an empty one).
+/// </summary>
+static async Task<bool?> TakenAsync(HttpClient http, string statusUrl)
 {
+    bool? taken = null;
     for (var look = 0; look < 6; look++)
     {
         await Task.Delay(TimeSpan.FromSeconds(20));
         var seen = await Retrying("status", () => JsonAsync(http, HttpMethod.Get, statusUrl));
-        if ((string?)seen["status"] is not (null or "" or "PendingCommit" or "None")) return true;
+        switch ((string?)seen["status"])
+        {
+            case null or "":
+                break;
+            case "PendingCommit" or "None":
+                taken = false;
+                break;
+            default:
+                return true;
+        }
     }
-    return false;
+    return taken;
 }
 
 /// <summary>A dropped connection, a timeout or a 5xx: worth another try. A 4xx is an answer.</summary>
