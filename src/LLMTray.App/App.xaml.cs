@@ -370,7 +370,8 @@ public partial class App : Application
         // A fresh install opens the setup wizard instead (adr/0010).
         if (!SignInStartup.StartedInBackground())
         {
-            if (LLMTray.Core.Setup.SetupWizard.ShouldOpen(Settings) && !Environment.GetCommandLineArgs().Contains("--no-setup")) ShowSetup();
+            if (LLMTray.Core.Setup.SetupWizard.OpensAtStart(Settings, Library.Current.Models.Count, Downloads.State.IsActive, Directory.Exists(ModelsFolder))
+                && !Environment.GetCommandLineArgs().Contains("--no-setup")) ShowSetup(atStart: true);
             else ShowChat();
         }
         ListenForSecondLaunch();
@@ -434,9 +435,15 @@ public partial class App : Application
     public IReadOnlyList<LlamaBackend> Runtimes => LlamaRuntime.Find(RuntimeRoot);
 
     /// <summary>The first-run wizard (also from Settings › General and the tray menu).</summary>
-    public void ShowSetup()
+    /// <summary>The wizard was opened at start for a PC with nothing to chat with: closing it leads to the chat.</summary>
+    internal bool SetupAtStart { get; private set; }
+
+    public void ShowSetup() => ShowSetup(atStart: false);
+
+    void ShowSetup(bool atStart)
     {
         if (Quitting) return;
+        if (setupWindow is null) SetupAtStart = atStart;
         setupWindow ??= new SetupWindow();
         setupWindow.AppWindow.Show();
         setupWindow.Activate();
@@ -444,7 +451,11 @@ public partial class App : Application
 
     internal void SetupClosed(SetupWindow closed, bool showWindow)
     {
-        if (setupWindow == closed) setupWindow = null;
+        if (setupWindow == closed)
+        {
+            setupWindow = null;
+            SetupAtStart = false;
+        }
         // After a first run: the chat, open before the wizard goes.
         if (showWindow) ShowChat();
     }
