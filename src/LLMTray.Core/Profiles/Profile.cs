@@ -188,7 +188,7 @@ public sealed record ResolvedProfile(
     /// is there. A drafter downloaded after the load changes it, so the window offers a restart.
     /// </summary>
     public Runtime.ServerOptions OptionsFor(Models.ModelEntry model) =>
-        ServerOptions with { Draft = MtpDrafter ? model.DraftPath : null };
+        ServerOptions with { Draft = MtpDrafter && !Runtime.LlamaServerLaunch.ChoosesDrafter(LlamaServerArgs) ? model.DraftPath : null };
 
     /// <summary>Per tool group, merged per group (overlay, else Default, else on demand): Mac adr/0020.</summary>
     public IReadOnlyDictionary<string, LLMTray.Core.Tools.ToolLoading> ToolLoading { get; init; } = new Dictionary<string, LLMTray.Core.Tools.ToolLoading>();

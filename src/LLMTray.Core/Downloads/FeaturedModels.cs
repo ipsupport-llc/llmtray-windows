@@ -31,14 +31,21 @@ public sealed record FeaturedModel(
     /// <summary>The download queue's title for its drafter.</summary>
     public string DraftTitle => $"{Title}: MTP drafter";
 
-    /// <summary>Its drafter alone, into the model's folder, size and SHA-256 checked.</summary>
-    public async Task<DownloadJob?> DraftJobAsync(IModelSource source, string root, CancellationToken cancellationToken)
+    /// <summary>
+    /// Its drafter alone, beside the model's file wherever that is (the models folder may have
+    /// changed since it was loaded), size and SHA-256 checked.
+    /// </summary>
+    public async Task<DownloadJob?> DraftJobAsync(IModelSource source, string modelFile, CancellationToken cancellationToken)
     {
         if (Draft is not { } d) return null;
+        var folder = Path.GetDirectoryName(Path.GetFullPath(modelFile)) ?? throw new DownloadException("the model has no folder");
         var repo = Repository(source.Kind);
         var url = await source.FileUrlAsync(repo, d.Name, cancellationToken).ConfigureAwait(false);
-        return new DownloadJob(DraftTitle, [new DownloadItem(url, Inside(root, Path.Combine(Folder, d.Name)), d.Size, d.Sha256, $"{repo}/{d.Name}")]);
+        return new DownloadJob(DraftTitle, [new DownloadItem(url, Inside(folder, d.Name), d.Size, d.Sha256, $"{repo}/{d.Name}")]);
     }
+
+    /// <summary>Whether a download queue title is a drafter's: done, it isn't a model to load.</summary>
+    public static bool IsDraftTitle(string title) => title.EndsWith(": MTP drafter", StringComparison.Ordinal);
 
     public long TotalSize => File.Size + (Projector?.Size ?? 0);
 

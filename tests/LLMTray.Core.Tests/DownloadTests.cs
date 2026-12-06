@@ -387,6 +387,8 @@ public sealed class DownloadTests : IAsyncDisposable
         Assert.Same(qwen, FeaturedModels.DraftToFetch(true, model));
         Assert.Null(FeaturedModels.DraftToFetch(false, model));
         Assert.Null(FeaturedModels.DraftToFetch(true, model with { DraftPath = "mtp-x.gguf" }));
+        Assert.True(FeaturedModel.IsDraftTitle(qwen.DraftTitle));
+        Assert.False(FeaturedModel.IsDraftTitle(qwen.Title));
         // A model we don't feature: nothing to fetch.
         Assert.Null(FeaturedModels.DraftToFetch(true, model with { RelativePath = "other/x/x.gguf", FullPath = Path.Combine("C:", "other", "x", "x.gguf") }));
     }

@@ -46,6 +46,18 @@ public class LaunchTests
     }
 
     [Theory]
+    [InlineData("--spec-draft-model x.gguf")]
+    [InlineData("--model_draft=x.gguf")]
+    [InlineData("-hfd org/repo")]
+    [InlineData("--spec-type ngram-simple")]
+    public void ExtraArgumentsThatChooseADrafterWin(string extra)
+    {
+        Assert.True(LlamaServerLaunch.ChoosesDrafter(extra));
+        Assert.DoesNotContain("draft-mtp", LlamaServerLaunch.Build("s", Model, 1, "k", null, new ServerOptions(ExtraArguments: extra, Draft: @"C:\m\mtp-m.gguf")).Arguments);
+        Assert.False(LlamaServerLaunch.ChoosesDrafter("--no-mmap -c 4096"));
+    }
+
+    [Theory]
     [InlineData("plain", "plain")]
     [InlineData("two words", "\"two words\"")]
     [InlineData("", "\"\"")]

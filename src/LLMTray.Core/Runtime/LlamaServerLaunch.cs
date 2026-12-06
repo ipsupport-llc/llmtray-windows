@@ -14,6 +14,23 @@ public sealed record ServerOptions(int ContextSize = 0, string KvCacheType = "f1
 /// <summary>The llama-server command line for one model (adr/0001).</summary>
 public static class LlamaServerLaunch
 {
+    /// <summary>llama-server's flags (b13024) that choose a draft model or the kind of speculation.</summary>
+    static readonly HashSet<string> DrafterFlags = new(StringComparer.Ordinal)
+    {
+        "-md", "--model-draft", "--spec-draft-model", "-hfd", "-hfrd", "--hf-repo-draft", "--spec-draft-hf", "--spec-type",
+    };
+
+    /// <summary>
+    /// Whether the extra arguments choose a drafter themselves: then the model's own isn't added.
+    /// Long flags count with '_' for '-' and with "=value", as llama.cpp reads them.
+    /// </summary>
+    public static bool ChoosesDrafter(string? extraArguments) =>
+        CommandLine.Split(extraArguments).Any(a =>
+        {
+            var flag = a.StartsWith("--", StringComparison.Ordinal) ? a.Split('=', 2)[0].Replace('_', '-') : a;
+            return DrafterFlags.Contains(flag);
+        });
+
     /// <summary>The environment variable llama-server reads its API key from.</summary>
     public const string ApiKeyVariable = "LLAMA_API_KEY";
 
@@ -58,7 +75,7 @@ public static class LlamaServerLaunch
         var extra = CommandLine.Split(options.ExtraArguments);
         // The model's MTP drafter, all of it on the GPU, three tokens ahead (adr/0029): measured on
         // Qwen 4, x1.57 on code, x1.22 on prose. Extra arguments that choose a drafter themselves win.
-        if (options.Draft is { } draft && !extra.Any(a => a is "--model-draft" or "-md" or "--spec-type"))
+        if (options.Draft is { } draft && !ChoosesDrafter(options.ExtraArguments))
         {
             args.AddRange(["--spec-type", "draft-mtp", "--model-draft", draft, "-ngld", "999", "--spec-draft-n-max", "3"]);
         }

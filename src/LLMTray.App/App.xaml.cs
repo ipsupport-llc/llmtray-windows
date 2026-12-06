@@ -231,7 +231,9 @@ public partial class App : Application
         {
             Library.Rescan();
             // A model downloaded: a count only (adr/0019). Not the embedding model memory uses.
-            if (job.Items.Any(i => i.Destination.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) && !i.Destination.Contains("embedder", StringComparison.OrdinalIgnoreCase)))
+            // Nor a model's MTP drafter: no model to chat with.
+            if (job.Items.Any(i => i.Destination.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) && !i.Destination.Contains("embedder", StringComparison.OrdinalIgnoreCase)
+                && !ModelCatalog.IsDraft(Path.GetFileName(i.Destination))))
             {
                 Telemetry?.Record(LLMTray.Core.Telemetry.TelemetryFeature.ModelDownload);
             }
@@ -577,7 +579,7 @@ public partial class App : Application
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-            if (await featured.DraftJobAsync(Sources[source], ModelsFolder, timeout.Token) is { } job) Downloads.Enqueue(job);
+            if (await featured.DraftJobAsync(Sources[source], model.FullPath, timeout.Token) is { } job) Downloads.Enqueue(job);
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {

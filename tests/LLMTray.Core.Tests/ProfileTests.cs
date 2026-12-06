@@ -61,6 +61,10 @@ public sealed class ProfileTests : IDisposable
         Assert.Equal(model.DraftPath, m.ResolvedFor(model.FullPath).OptionsFor(model).Draft);
         // On, but no drafter beside it yet: launched without, and the options change once it arrives.
         Assert.Null(m.ResolvedFor(model.FullPath).OptionsFor(model with { DraftPath = null }).Draft);
+        // A drafter chosen in the extra arguments: the model's own isn't in the options either, so
+        // neither a retry without it nor a restart when its file arrives.
+        m.Update(Profile.DefaultId, p => p.Launch.LlamaServerArgs = "-md custom.gguf");
+        Assert.Null(m.ResolvedFor(model.FullPath).OptionsFor(model).Draft);
     }
 
     [Fact]

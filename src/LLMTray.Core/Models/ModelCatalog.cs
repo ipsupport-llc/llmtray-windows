@@ -40,8 +40,8 @@ public sealed partial class ModelCatalog
         {
             var projectors = group.Where(f => IsProjector(f.Name)).OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase).ToList();
             var projector = projectors.FirstOrDefault()?.FullName;
-            // An MTP drafter is the folder's model's, not a model to chat with (adr/0029).
-            var draft = group.Where(f => IsDraft(f.Name)).OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase).FirstOrDefault()?.FullName;
+            // An MTP drafter is its model's, not a model to chat with (adr/0029).
+            var drafts = group.Where(f => IsDraft(f.Name)).OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase).ToList();
             foreach (var file in group.Where(f => !IsProjector(f.Name) && !IsDraft(f.Name)))
             {
                 var shard = ShardPattern().Match(file.Name);
@@ -60,7 +60,7 @@ public sealed partial class ModelCatalog
                     stem = Path.GetFileNameWithoutExtension(file.Name);
                 }
                 var relative = Path.GetRelativePath(root, file.FullName).Replace('\\', '/');
-                found.Add((stem, relative, file.FullName, projector, size, draft));
+                found.Add((stem, relative, file.FullName, projector, size, DraftFor(stem, drafts)));
             }
         }
 
@@ -134,6 +134,12 @@ public sealed partial class ModelCatalog
         {
             files.Add(projector);
         }
+        // Its drafter too: hidden from the list, nothing else would ever remove it.
+        if (model.DraftPath is { } draft
+            && !Models.Any(m => m != model && string.Equals(m.DraftPath, draft, StringComparison.OrdinalIgnoreCase)))
+        {
+            files.Add(draft);
+        }
         return files;
     }
 
@@ -143,6 +149,27 @@ public sealed partial class ModelCatalog
     /// <summary>An MTP drafter, as our GGUF repositories name it: <c>mtp-&lt;model&gt;-&lt;quant&gt;.gguf</c>.</summary>
     public static bool IsDraft(string fileName) =>
         fileName.StartsWith("mtp-", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The drafter of a model in its folder: the one named for it, <c>mtp-&lt;model&gt;-&lt;quant&gt;.gguf</c>,
+    /// whose model part begins the model's name (Qwen4-35B-A3B-small and -jang share
+    /// mtp-Qwen4-35B-A3B-Q8_0.gguf); the longest such match, so a folder's other models don't take it.
+    /// </summary>
+    static string? DraftFor(string modelStem, IReadOnlyList<FileInfo> drafts) =>
+        drafts.Select(d => (d.FullName, Base: DraftBase(d.Name)))
+            .Where(d => d.Base.Length > 0 && modelStem.StartsWith(d.Base, StringComparison.OrdinalIgnoreCase)
+                && (modelStem.Length == d.Base.Length || modelStem[d.Base.Length] is '-' or '.' or '_'))
+            .OrderByDescending(d => d.Base.Length)
+            .Select(d => d.FullName)
+            .FirstOrDefault();
+
+    /// <summary>mtp-Qwen4-35B-A3B-Q8_0.gguf → Qwen4-35B-A3B: without the prefix, the extension and the last part (its quant).</summary>
+    static string DraftBase(string fileName)
+    {
+        var stem = Path.GetFileNameWithoutExtension(fileName)[4..];
+        var dash = stem.LastIndexOf('-');
+        return dash > 0 ? stem[..dash] : stem;
+    }
 
     static string WithoutExtension(string relative) =>
         relative.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) ? relative[..^5] : relative;

@@ -133,6 +133,8 @@ sealed class Notices
         app.HostChanged += _ => RenderRestart();
         app.ProfilesChanged += RenderRestart;
         app.DownloadsChanged += RenderDownload;
+        // A drafter that arrived while the model runs (the folder rescanned) asks for the restart that uses it (adr/0029).
+        app.ModelsChanged += RenderRestart;
         RenderUpdate();
         RenderRestart();
         RenderDownload(app.Downloads.State);
@@ -217,7 +219,9 @@ sealed class Notices
         }
         else if (d.LastDone is { } done)
         {
-            downloadText.Text = L.F("{0} is downloaded. Choose Load, or name it in a request.", done);
+            downloadText.Text = LLMTray.Core.Downloads.FeaturedModel.IsDraftTitle(done)
+                ? L.F("{0} is downloaded. Restart the model to use it.", done)
+                : L.F("{0} is downloaded. Choose Load, or name it in a request.", done);
             downloadProgress.Visibility = Visibility.Collapsed;
             SetIfChanged(downloadButton, L.T("Close"));
             ShowState("\uE930", false, Ui.Green);
