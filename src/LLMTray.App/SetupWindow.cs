@@ -50,7 +50,9 @@ sealed class SetupWindow : Window
     long gpuMemory;
     bool finished;
     readonly HashSet<string> requested = [];
-    readonly bool firstRun = SetupWizard.ShouldOpen(App.Current.Settings);
+    // Opened at start for a PC with nothing to chat with yet (a fresh install, or back without a model): the chat
+    // comes next. Opened later from the menu, closing just closes.
+    readonly bool firstRun = SetupWizard.ShouldOpen(App.Current.Settings) || App.Current.SetupAtStart;
     // How things were when it opened: Skip puts a step back to them.
     readonly string openedFolder = App.Current.ModelsFolder;
     readonly HashSet<string> openedTools = [];
@@ -385,7 +387,9 @@ sealed class SetupWindow : Window
         body.Children.Add(Ui.Card(
             Ui.Row(L.T("Processor"), null, Ui.Value(ProcessorName() ?? "—")),
             Ui.Row(L.T("Memory"), null, Ui.Value(Ui.Size(memory))),
-            Ui.Row(L.T("Graphics"), L.T("Vulkan when this PC has a GPU it can use, otherwise the CPU."), Ui.Value(hardware ?? L.T("Checking…"))),
+            // The cards (or why there are none) under the title, whole: beside it they were cut at 300 px.
+            Ui.StackedRow(L.T("Graphics"), L.T("Vulkan when this PC has a GPU it can use, otherwise the CPU."),
+                new TextBlock { Text = hardware ?? L.T("Checking…"), Foreground = Ui.Secondary, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true }),
             Ui.Row(L.T("Free disk space"), App.Current.ModelsFolder, Ui.Value(free is long f ? Ui.Size(f) : "—")),
             Ui.Row(L.T("The runtime"), L.T("llama.cpp comes with LLMTray: nothing to install."), Ui.Value(L.T("Ready")))));
     }

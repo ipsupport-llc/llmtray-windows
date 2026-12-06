@@ -347,6 +347,7 @@
  "Temporary chat: not saved": "一時チャット: 保存されません",
  "Text and images.": "テキストと画像。",
  "Text and images. Needs 16 GB of GPU or system memory.": "テキストと画像。GPU またはシステムメモリが 16 GB 必要です。",
+ "Text and images. Needs 40 GB of GPU or system memory.": "テキストと画像。GPU またはシステムメモリが 40 GB 必要です。",
  "That can't be a note: no links, file paths or keys, and at most 160 characters.": "メモにできません：リンク、ファイルパス、キーは不可、最大 160 文字まで。",
  "That config couldn't be read: {0}": "設定を読み取れませんでした: {0}",
  "That folder can't be allowed: it's a drive, your whole user folder or a system folder. Pick a folder in it.": "そのフォルダーは許可できません: ドライブ、ユーザーフォルダー全体、またはシステムフォルダーです。その中のフォルダーを選んでください。",

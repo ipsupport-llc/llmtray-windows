@@ -347,6 +347,7 @@
  "Temporary chat: not saved": "Trò chuyện tạm: không được lưu",
  "Text and images.": "Văn bản và hình ảnh.",
  "Text and images. Needs 16 GB of GPU or system memory.": "Văn bản và hình ảnh. Cần 16 GB bộ nhớ GPU hoặc hệ thống.",
+ "Text and images. Needs 40 GB of GPU or system memory.": "Văn bản và hình ảnh. Cần 40 GB bộ nhớ GPU hoặc hệ thống.",
  "That can't be a note: no links, file paths or keys, and at most 160 characters.": "Điều đó không thể là một ghi chú: không có liên kết, đường dẫn tệp hoặc khóa, và tối đa 160 ký tự.",
  "That config couldn't be read: {0}": "Không thể đọc cấu hình đó: {0}",
  "That folder can't be allowed: it's a drive, your whole user folder or a system folder. Pick a folder in it.": "Không thể cho phép thư mục đó: đó là một ổ đĩa, toàn bộ thư mục người dùng của bạn hoặc thư mục hệ thống. Hãy chọn một thư mục bên trong nó.",

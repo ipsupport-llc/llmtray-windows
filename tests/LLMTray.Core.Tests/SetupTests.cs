@@ -15,6 +15,14 @@ public sealed class SetupTests
         Assert.True(SetupWizard.ShouldOpen(new AppSettings()));
         Assert.False(SetupWizard.ShouldOpen(new AppSettings { SetupCompleted = 1 }));
         Assert.False(SetupWizard.ShouldOpen(new AppSettings { LastModel = "gemma" }));
+        // Closed without a model, back later with none: the wizard again, unless one is downloading.
+        var closed = new AppSettings { SetupCompleted = 1 };
+        Assert.True(SetupWizard.OpensAtStart(closed, models: 0, downloading: false, folderThere: true));
+        Assert.False(SetupWizard.OpensAtStart(closed, models: 0, downloading: true, folderThere: true));
+        Assert.False(SetupWizard.OpensAtStart(closed, models: 2, downloading: false, folderThere: true));
+        // The models folder on a drive that isn't plugged in: its models are out of reach, not gone.
+        Assert.False(SetupWizard.OpensAtStart(closed, models: 0, downloading: false, folderThere: false));
+        Assert.True(SetupWizard.OpensAtStart(new AppSettings(), models: 2, downloading: false, folderThere: true));
     }
 
     [Theory]
