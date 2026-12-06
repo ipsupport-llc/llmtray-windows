@@ -49,12 +49,22 @@ public class LaunchTests
     [InlineData("--spec-draft-model x.gguf")]
     [InlineData("--model_draft=x.gguf")]
     [InlineData("-hfd org/repo")]
-    [InlineData("--spec-type ngram-simple")]
     public void ExtraArgumentsThatChooseADrafterWin(string extra)
     {
         Assert.True(LlamaServerLaunch.ChoosesDrafter(extra));
         Assert.DoesNotContain("draft-mtp", LlamaServerLaunch.Build("s", Model, 1, "k", null, new ServerOptions(ExtraArguments: extra, Draft: @"C:\m\mtp-m.gguf")).Arguments);
         Assert.False(LlamaServerLaunch.ChoosesDrafter("--no-mmap -c 4096"));
+    }
+
+    [Fact]
+    public void TheirSpecTypeKeepsOurDrafter()
+    {
+        // --spec-type picks the kind of speculation, not the file: theirs stays, our drafter goes with it.
+        var args = LlamaServerLaunch.Build("s", Model, 1, "k", null, new ServerOptions(ExtraArguments: "--spec-type draft-mtp,ngram-mod", Draft: @"C:\m\mtp-m.gguf")).Arguments.ToList();
+        Assert.Single(args, a => a == "--spec-type");
+        Assert.Equal("draft-mtp,ngram-mod", args[args.IndexOf("--spec-type") + 1]);
+        Assert.Contains(@"C:\m\mtp-m.gguf", args);
+        Assert.False(LlamaServerLaunch.ChoosesDrafter("--spec-type ngram-simple"));
     }
 
     [Theory]

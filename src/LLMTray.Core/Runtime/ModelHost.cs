@@ -71,7 +71,7 @@ public sealed class ModelHost : IAsyncDisposable
     /// <param name="AfterLoss">Loaded again after a server died: dying again stops it for good.</param>
     sealed record Running(ModelEntry Model, LlamaBackend Backend, string? Device, IChildProcess Process, Uri BaseUri, string ApiKey,
         CancellationTokenSource Lifetime, ServerOptions Options, int ContextTokens = 0, bool? Hears = null, string? Note = null, bool AfterLoss = false,
-        string? RunOn = null);
+        string? RunOn = null, bool DraftLeftOut = false);
 
     /// <param name="probeDevices">Lists a backend's GPUs; <see cref="LlamaDevices.ProbeAsync"/> by default.</param>
     /// <param name="deviceChoice">Settings' "Run models on" (<see cref="DeviceChoice"/>); Automatic by default.</param>
@@ -116,6 +116,12 @@ public sealed class ModelHost : IAsyncDisposable
     public ServerOptions? RunningOptions
     {
         get { lock (sync) return running?.Options; }
+    }
+
+    /// <summary>The model runs without the drafter its options named: it didn't load with it (adr/0029).</summary>
+    public bool DraftLeftOut
+    {
+        get { lock (sync) return running?.DraftLeftOut ?? false; }
     }
 
     /// <summary>
@@ -403,7 +409,6 @@ public sealed class ModelHost : IAsyncDisposable
             // that doesn't load there (an untried backend) never keeps the model from running.
             foreach (var withDraft in launched.Draft is null ? new[] { false } : [true, false])
             {
-                // The running server keeps the profile's options: a drafter left out isn't "restart to apply".
                 var tried = withDraft ? launched : launched with { Draft = null };
                 var port = FreePort();
                 var key = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
@@ -434,7 +439,8 @@ public sealed class ModelHost : IAsyncDisposable
                 if (error is null)
                 {
                     var (context, hears) = await PropsAsync(baseUri, key).ConfigureAwait(false);
-                    var r = new Running(model, backend, device, process, baseUri, key, new CancellationTokenSource(), launched, context, hears, withDraft || launched.Draft is null ? note : DraftNote(note), afterLoss, choice);
+                    var r = new Running(model, backend, device, process, baseUri, key, new CancellationTokenSource(), tried, context, hears, withDraft || launched.Draft is null ? note : DraftNote(note), afterLoss, choice,
+                        DraftLeftOut: !withDraft && launched.Draft is not null);
                     lock (sync)
                     {
                         if (disposed)

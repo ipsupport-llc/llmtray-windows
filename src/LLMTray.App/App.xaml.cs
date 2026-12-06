@@ -555,9 +555,17 @@ public partial class App : Application
     /// runs with: the window offers a restart (never automatic: it would cut
     /// requests off).
     /// </summary>
-    public bool RestartNeeded =>
-        Host.State is { Status: HostStatus.Running, Model: { } model } && Host.RunningOptions is { } running
-        && running != Profiles.ResolvedFor(model.FullPath).OptionsFor(Fresh(model));
+    public bool RestartNeeded
+    {
+        get
+        {
+            if (Host.State is not { Status: HostStatus.Running, Model: { } model } || Host.RunningOptions is not { } running) return false;
+            var wanted = Profiles.ResolvedFor(model.FullPath).OptionsFor(Fresh(model));
+            // A drafter that didn't load here (adr/0029): asking again would fail the same way.
+            if (Host.DraftLeftOut && wanted.Draft is not null) wanted = wanted with { Draft = null };
+            return running != wanted;
+        }
+    }
 
     /// <summary>The model as the models folder lists it now (its drafter may have arrived since), else as given.</summary>
     ModelEntry Fresh(ModelEntry model) =>
@@ -572,7 +580,10 @@ public partial class App : Application
     /// </summary>
     async void FetchDraft(ModelEntry model)
     {
-        var featured = LLMTray.Core.Downloads.FeaturedModels.DraftToFetch(Profiles.ResolvedFor(model.FullPath).MtpDrafter, Fresh(model));
+        // On, and not overridden by a drafter of the extra arguments' own: the same test as the launch.
+        var resolved = Profiles.ResolvedFor(model.FullPath);
+        var wanted = resolved.MtpDrafter && !LlamaServerLaunch.ChoosesDrafter(resolved.LlamaServerArgs);
+        var featured = LLMTray.Core.Downloads.FeaturedModels.DraftToFetch(wanted, Fresh(model));
         if (featured is null || Downloads.Has(featured.DraftTitle) || !draftsFetched.Add(featured.DraftTitle)) return;
         var source = featured.IsOn(Settings.DownloadSource) ? Settings.DownloadSource
             : featured.IsOn(DownloadSource.HuggingFace) ? DownloadSource.HuggingFace : DownloadSource.Kaggle;

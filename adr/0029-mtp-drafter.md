@@ -27,15 +27,18 @@ Mac adr/0005's "MTP drafter" launch setting, off by default here.
   window offers the restart that uses it.
 - **The launch.** The arguments are `--spec-type draft-mtp --model-draft <file> -ngld 999
   --spec-draft-n-max 3`. They are left out when the extra server arguments
-  choose a drafter or a kind of speculation themselves: `-md`,
-  `--model-draft`, `--spec-draft-model`, `-hfd`, `-hfrd`,
-  `--hf-repo-draft`, `--spec-draft-hf` or `--spec-type`, long flags also
-  with `_` or `=value`. Then the model's drafter isn't part of the launch
-  options either: no retry without it, and no restart when it arrives.
+  choose a draft model themselves: `-md`, `--model-draft`,
+  `--spec-draft-model`, `-hfd`, `-hfrd`, `--hf-repo-draft` or
+  `--spec-draft-hf`, long flags also with `_` or `=value`. Then the
+  model's drafter isn't part of the launch options either: no retry
+  without it, no restart when it arrives, and it isn't downloaded. Their
+  own `--spec-type` (`draft-mtp,ngram-mod`, say) replaces only ours: the
+  drafter still goes with it.
 - **Never in the model's way.** If the server doesn't come up with the
   drafter on a device, the same device is tried without it. The status
   says so ("Without the MTP drafter: the model didn't load with it."). The
-  running options stay the profile's, so this isn't a "restart to apply".
+  window then doesn't ask for a restart that would fail the same way, and
+  still asks for one when another launch setting changes.
 
 ## Why
 

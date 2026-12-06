@@ -14,22 +14,26 @@ public sealed record ServerOptions(int ContextSize = 0, string KvCacheType = "f1
 /// <summary>The llama-server command line for one model (adr/0001).</summary>
 public static class LlamaServerLaunch
 {
-    /// <summary>llama-server's flags (b13024) that choose a draft model or the kind of speculation.</summary>
+    /// <summary>llama-server's flags (b13024) that choose a draft model.</summary>
     static readonly HashSet<string> DrafterFlags = new(StringComparer.Ordinal)
     {
-        "-md", "--model-draft", "--spec-draft-model", "-hfd", "-hfrd", "--hf-repo-draft", "--spec-draft-hf", "--spec-type",
+        "-md", "--model-draft", "--spec-draft-model", "-hfd", "-hfrd", "--hf-repo-draft", "--spec-draft-hf",
     };
 
     /// <summary>
-    /// Whether the extra arguments choose a drafter themselves: then the model's own isn't added.
+    /// Whether the extra arguments choose a draft model themselves: then the model's own isn't added.
     /// Long flags count with '_' for '-' and with "=value", as llama.cpp reads them.
     /// </summary>
-    public static bool ChoosesDrafter(string? extraArguments) =>
+    public static bool ChoosesDrafter(string? extraArguments) => HasFlag(extraArguments, DrafterFlags);
+
+    /// <summary>Whether they choose the kind of speculation (<c>--spec-type</c>): then only that part of ours is left out.</summary>
+    static bool ChoosesSpecType(string? extraArguments) => HasFlag(extraArguments, SpecTypeFlag);
+
+    static readonly HashSet<string> SpecTypeFlag = new(StringComparer.Ordinal) { "--spec-type" };
+
+    static bool HasFlag(string? extraArguments, IReadOnlySet<string> flags) =>
         CommandLine.Split(extraArguments).Any(a =>
-        {
-            var flag = a.StartsWith("--", StringComparison.Ordinal) ? a.Split('=', 2)[0].Replace('_', '-') : a;
-            return DrafterFlags.Contains(flag);
-        });
+            flags.Contains(a.StartsWith("--", StringComparison.Ordinal) ? a.Split('=', 2)[0].Replace('_', '-') : a));
 
     /// <summary>The environment variable llama-server reads its API key from.</summary>
     public const string ApiKeyVariable = "LLAMA_API_KEY";
@@ -77,7 +81,9 @@ public static class LlamaServerLaunch
         // Qwen 4, x1.57 on code, x1.22 on prose. Extra arguments that choose a drafter themselves win.
         if (options.Draft is { } draft && !ChoosesDrafter(options.ExtraArguments))
         {
-            args.AddRange(["--spec-type", "draft-mtp", "--model-draft", draft, "-ngld", "999", "--spec-draft-n-max", "3"]);
+            // Their own --spec-type (draft-mtp chained with ngram-mod, say) is kept, with our drafter.
+            if (!ChoosesSpecType(options.ExtraArguments)) args.AddRange(["--spec-type", "draft-mtp"]);
+            args.AddRange(["--model-draft", draft, "-ngld", "999", "--spec-draft-n-max", "3"]);
         }
         // Last, as written: a conflicting flag there is the user's call.
         args.AddRange(extra);
