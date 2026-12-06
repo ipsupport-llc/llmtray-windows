@@ -80,6 +80,11 @@ public sealed class Profile
         public int? Parallel { get; set; }
         /// <summary>More llama-server flags, appended as written.</summary>
         public string? LlamaServerArgs { get; set; }
+        /// <summary>
+        /// Speculative decoding with the model's MTP drafter (<c>mtp-*.gguf</c> beside it, adr/0029):
+        /// the Mac app's name for it. Off until turned on; the drafter is downloaded only then.
+        /// </summary>
+        public bool? MtpDrafter { get; set; }
 
         [JsonExtensionData]
         public Dictionary<string, JsonElement>? Other { get; set; }
@@ -120,6 +125,7 @@ public sealed class Profile
             KvCacheType = "f16",
             Parallel = 0,
             LlamaServerArgs = "",
+            MtpDrafter = false,
         },
     };
 
@@ -147,9 +153,10 @@ public sealed record ProfileField(string Name, Func<Profile, bool> IsSet, Action
     public static readonly ProfileField KvCacheType = new("kvCacheType", p => p.Launch.KvCacheType is not null, p => p.Launch.KvCacheType = null);
     public static readonly ProfileField Parallel = new("parallel", p => p.Launch.Parallel is not null, p => p.Launch.Parallel = null);
     public static readonly ProfileField LlamaServerArgs = new("llamaServerArgs", p => p.Launch.LlamaServerArgs is not null, p => p.Launch.LlamaServerArgs = null);
+    public static readonly ProfileField MtpDrafter = new("mtpDrafter", p => p.Launch.MtpDrafter is not null, p => p.Launch.MtpDrafter = null);
 
     public static readonly IReadOnlyList<ProfileField> All =
-        [Temperature, TopP, TopK, MaxTokens, SystemPrompt, EnabledTools, ToolUsePolicy, ToolRounds, ToolLoading, ContextSize, KvCacheType, Parallel, LlamaServerArgs];
+        [Temperature, TopP, TopK, MaxTokens, SystemPrompt, EnabledTools, ToolUsePolicy, ToolRounds, ToolLoading, ContextSize, KvCacheType, Parallel, MtpDrafter, LlamaServerArgs];
 }
 
 /// <summary>Which layer a field's value comes from, for the editor.</summary>
@@ -170,10 +177,18 @@ public sealed record ResolvedProfile(
     int ContextSize,
     string KvCacheType,
     int Parallel,
-    string LlamaServerArgs)
+    string LlamaServerArgs,
+    bool MtpDrafter = false)
 {
     /// <summary>What a launch depends on: a change here asks for a restart.</summary>
     public Runtime.ServerOptions ServerOptions => new(ContextSize, KvCacheType, Parallel, LlamaServerArgs);
+
+    /// <summary>
+    /// The launch for this model: with its MTP drafter when the profile has it on and the file
+    /// is there. A drafter downloaded after the load changes it, so the window offers a restart.
+    /// </summary>
+    public Runtime.ServerOptions OptionsFor(Models.ModelEntry model) =>
+        ServerOptions with { Draft = MtpDrafter && !Runtime.LlamaServerLaunch.ChoosesDrafter(LlamaServerArgs) ? model.DraftPath : null };
 
     /// <summary>Per tool group, merged per group (overlay, else Default, else on demand): Mac adr/0020.</summary>
     public IReadOnlyDictionary<string, LLMTray.Core.Tools.ToolLoading> ToolLoading { get; init; } = new Dictionary<string, LLMTray.Core.Tools.ToolLoading>();
@@ -216,7 +231,8 @@ public static class ProfileResolver
             Math.Clamp(Value(p => p.Launch.ContextSize, overlay, @base), 0, 4_194_304),
             Profile.KvCacheTypes.Contains(kv) ? kv : "f16",
             Math.Clamp(Value(p => p.Launch.Parallel, overlay, @base), 0, 64),
-            Value(p => p.Launch.LlamaServerArgs, overlay, @base).Trim())
+            Value(p => p.Launch.LlamaServerArgs, overlay, @base).Trim(),
+            Value(p => p.Launch.MtpDrafter, overlay, @base))
         {
             ToolLoading = LLMTray.Core.Tools.ToolGroups.Merged(overlay?.Tools.ToolLoading, @base.Tools.ToolLoading),
         };

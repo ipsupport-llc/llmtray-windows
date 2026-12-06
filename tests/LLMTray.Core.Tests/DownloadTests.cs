@@ -374,6 +374,24 @@ public sealed class DownloadTests : IAsyncDisposable
         }
         Assert.Contains(FeaturedModels.All, m => m.IsOn(DownloadSource.Kaggle));
     }
+
+    [Fact]
+    public void ADrafterIsFetchedOnlyWhenAskedForAndMissing()
+    {
+        // adr/0029: Qwen 4's MTP drafter, pinned like the model, named so the catalog attaches it.
+        var qwen = Assert.Single(FeaturedModels.All, m => m.Draft is not null);
+        Assert.Matches("^[0-9a-f]{64}$", qwen.Draft!.Sha256);
+        Assert.True(LLMTray.Core.Models.ModelCatalog.IsDraft(qwen.Draft.Name));
+        var model = new LLMTray.Core.Models.ModelEntry("q", $"{qwen.Folder}/{qwen.File.Name}", Path.Combine("C:", qwen.Folder, qwen.File.Name), null, qwen.File.Size);
+        Assert.Same(qwen, FeaturedModels.Of(model));
+        Assert.Same(qwen, FeaturedModels.DraftToFetch(true, model));
+        Assert.Null(FeaturedModels.DraftToFetch(false, model));
+        Assert.Null(FeaturedModels.DraftToFetch(true, model with { DraftPath = "mtp-x.gguf" }));
+        Assert.True(FeaturedModel.IsDraftTitle(qwen.DraftTitle));
+        Assert.False(FeaturedModel.IsDraftTitle(qwen.Title));
+        // A model we don't feature: nothing to fetch.
+        Assert.Null(FeaturedModels.DraftToFetch(true, model with { RelativePath = "other/x/x.gguf", FullPath = Path.Combine("C:", "other", "x", "x.gguf") }));
+    }
 }
 
 public sealed class EmbedModelSourceTests

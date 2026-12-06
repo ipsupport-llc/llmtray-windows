@@ -38,6 +38,38 @@ public sealed class ModelCatalogTests : IDisposable
     }
 
     [Fact]
+    public void DrafterIsAttachedNotListed()
+    {
+        // adr/0029: our repositories name the MTP drafter mtp-<model>-<quant>.gguf, beside the model.
+        Touch("org/q4-GGUF/Qwen4-35B-A3B-small.gguf");
+        Touch("org/q4-GGUF/mmproj-Qwen4-35B-A3B-Q8_0.gguf");
+        var mtp = Touch("org/q4-GGUF/mtp-Qwen4-35B-A3B-Q8_0.gguf");
+        var model = Assert.Single(ModelCatalog.Scan(root).Models);
+        Assert.Equal("Qwen4-35B-A3B-small", model.Name);
+        Assert.Equal(mtp, model.DraftPath);
+        Assert.EndsWith("mmproj-Qwen4-35B-A3B-Q8_0.gguf", model.ProjectorPath);
+    }
+
+    [Fact]
+    public void ADrafterIsItsOwnModelsOnly()
+    {
+        // One folder, two models and alpha's drafter: beta doesn't take it. Two quants of one model share theirs.
+        Touch("org/mix/alpha-Q4_K_M.gguf");
+        Touch("org/mix/beta-Q4_K_M.gguf");
+        var alpha = Touch("org/mix/mtp-alpha-Q8_0.gguf");
+        Touch("org/q4/Qwen4-35B-A3B-jang.gguf");
+        Touch("org/q4/Qwen4-35B-A3B-small.gguf");
+        var qwen = Touch("org/q4/mtp-Qwen4-35B-A3B-Q8_0.gguf");
+        var catalog = ModelCatalog.Scan(root);
+        Assert.Equal(alpha, catalog.Models.Single(m => m.Name == "alpha-Q4_K_M").DraftPath);
+        Assert.Null(catalog.Models.Single(m => m.Name == "beta-Q4_K_M").DraftPath);
+        Assert.All(catalog.Models.Where(m => m.Folder == "org/q4"), m => Assert.Equal(qwen, m.DraftPath));
+        // Deleting one quant keeps the drafter the other still uses; deleting alpha takes alpha's.
+        Assert.DoesNotContain(qwen, catalog.FilesOf(catalog.Models.Single(m => m.Name == "Qwen4-35B-A3B-jang")));
+        Assert.Contains(alpha, catalog.FilesOf(catalog.Models.Single(m => m.Name == "alpha-Q4_K_M")));
+    }
+
+    [Fact]
     public void SplitModelIsOneEntryWithAllShards()
     {
         Touch("org/big-GGUF/big-Q4_K_M-00001-of-00002.gguf", 100);

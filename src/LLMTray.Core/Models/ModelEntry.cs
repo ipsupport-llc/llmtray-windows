@@ -8,7 +8,8 @@ namespace LLMTray.Core.Models;
 /// <param name="FullPath">The weights file (the first shard of a split model).</param>
 /// <param name="ProjectorPath">A multimodal projector (<c>mmproj*.gguf</c>) next to it, if any.</param>
 /// <param name="SizeBytes">All shards together.</param>
-public sealed record ModelEntry(string Name, string RelativePath, string FullPath, string? ProjectorPath, long SizeBytes)
+/// <param name="DraftPath">An MTP drafter (<c>mtp-*.gguf</c>) next to it, if any (adr/0029).</param>
+public sealed record ModelEntry(string Name, string RelativePath, string FullPath, string? ProjectorPath, long SizeBytes, string? DraftPath = null)
 {
     /// <summary>The folder it sits in, relative to the models folder (<c>publisher/repo</c>), or "".</summary>
     public string Folder
