@@ -74,6 +74,7 @@
     "recommendedFor": [],
     "file": { "name": "Qwen4-35B-A3B-small.gguf", "size": 30112804128, "sha256": "e40c9a2b57f372520eeb01b904f39dd8878e63e5e4328be79189482fe165d356" },
     "projector": { "name": "mmproj-Qwen4-35B-A3B-Q8_0.gguf", "size": 614194208, "sha256": "a9a7a9f782a7865bf7df063814d0c7914d4c726979c397f9bcad7bd8a79cc491" },
+    "draft": { "name": "mtp-Qwen4-35B-A3B-Q8_0.gguf", "size": 2006806176, "sha256": "665a2bdff3350c3fece326cb27c93d181ef1a24eeaf7490cc07b9127714ab0e4" },
     "huggingFace": { "repo": "roman220220/Qwen4-35B-A3B-GGUF-jang-imatrix", "revision": "99124bfa8062af9c58173294903e579f2cf070f0" },
     "kaggle": { "handle": "romanromenskyi/qwen4-35b-a3b-ipsupport/gguf/jang-imatrix/2" }
   }

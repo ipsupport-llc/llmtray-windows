@@ -28,6 +28,45 @@ public class LaunchTests
         Assert.DoesNotContain("--log-file", plan.Arguments);
     }
 
+    [Fact]
+    public void TheDrafterWhenAsked()
+    {
+        // adr/0029: the line measured on Qwen 4.
+        var plan = LlamaServerLaunch.Build("s", Model, 1, "k", null, new ServerOptions(Draft: @"C:\models\org\m\mtp-m.gguf"));
+        var args = plan.Arguments.ToList();
+        Assert.Equal("draft-mtp", args[args.IndexOf("--spec-type") + 1]);
+        Assert.Equal(@"C:\models\org\m\mtp-m.gguf", args[args.IndexOf("--model-draft") + 1]);
+        Assert.Equal("999", args[args.IndexOf("-ngld") + 1]);
+        Assert.Equal("3", args[args.IndexOf("--spec-draft-n-max") + 1]);
+        Assert.DoesNotContain("--model-draft", LlamaServerLaunch.Build("s", Model, 1, "k", null, new ServerOptions()).Arguments);
+        // A drafter chosen in the extra arguments wins: ours isn't added beside it.
+        var own = LlamaServerLaunch.Build("s", Model, 1, "k", null, new ServerOptions(ExtraArguments: "-md other.gguf", Draft: @"C:\m\mtp-m.gguf")).Arguments.ToList();
+        Assert.DoesNotContain("--model-draft", own);
+        Assert.Contains("other.gguf", own);
+    }
+
+    [Theory]
+    [InlineData("--spec-draft-model x.gguf")]
+    [InlineData("--model_draft x.gguf")]
+    [InlineData("-hfd org/repo")]
+    public void ExtraArgumentsThatChooseADrafterWin(string extra)
+    {
+        Assert.True(LlamaServerLaunch.ChoosesDrafter(extra));
+        Assert.DoesNotContain("draft-mtp", LlamaServerLaunch.Build("s", Model, 1, "k", null, new ServerOptions(ExtraArguments: extra, Draft: @"C:\m\mtp-m.gguf")).Arguments);
+        Assert.False(LlamaServerLaunch.ChoosesDrafter("--no-mmap -c 4096"));
+    }
+
+    [Fact]
+    public void TheirSpecTypeKeepsOurDrafter()
+    {
+        // --spec-type picks the kind of speculation, not the file: theirs stays, our drafter goes with it.
+        var args = LlamaServerLaunch.Build("s", Model, 1, "k", null, new ServerOptions(ExtraArguments: "--spec-type draft-mtp,ngram-mod", Draft: @"C:\m\mtp-m.gguf")).Arguments.ToList();
+        Assert.Single(args, a => a == "--spec-type");
+        Assert.Equal("draft-mtp,ngram-mod", args[args.IndexOf("--spec-type") + 1]);
+        Assert.Contains(@"C:\m\mtp-m.gguf", args);
+        Assert.False(LlamaServerLaunch.ChoosesDrafter("--spec-type ngram-simple"));
+    }
+
     [Theory]
     [InlineData("plain", "plain")]
     [InlineData("two words", "\"two words\"")]

@@ -197,6 +197,9 @@ public sealed partial class MainWindow
             Field(ProfileField.Parallel, L.T("Concurrent requests"),
                 L.T("How many requests the server answers at once: your chat and a coding agent, say. Each holds its own share of the context. Empty: llama-server decides."),
                 () => Number(resolved.Parallel, 0, 64, 1, "0", v => Set(p => p.Launch.Parallel = (int)v), automatic: true)),
+            Field(ProfileField.MtpDrafter, L.T("Speculative decoding (MTP)"),
+                L.T("For models with an MTP drafter (Qwen 4): a small extra model guesses tokens ahead and the main model checks them in one pass. Same answers, faster: about 1.5 times on code, 1.2 on prose. The drafter (2 GB) is downloaded only when this is on. Takes effect at the next load."),
+                () => Ui.Toggle(resolved.MtpDrafter, on => { if (on != profiles.Resolved(id).MtpDrafter) Set(p => p.Launch.MtpDrafter = on); }, L.T("Speculative decoding (MTP)"))),
         }.Where(r => r is not null).ToArray();
         if (performance.Length > 0)
         {

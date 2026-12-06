@@ -71,7 +71,7 @@ public sealed class ModelHost : IAsyncDisposable
     /// <param name="AfterLoss">Loaded again after a server died: dying again stops it for good.</param>
     sealed record Running(ModelEntry Model, LlamaBackend Backend, string? Device, IChildProcess Process, Uri BaseUri, string ApiKey,
         CancellationTokenSource Lifetime, ServerOptions Options, int ContextTokens = 0, bool? Hears = null, string? Note = null, bool AfterLoss = false,
-        string? RunOn = null);
+        string? RunOn = null, string? DraftLeftOut = null);
 
     /// <param name="probeDevices">Lists a backend's GPUs; <see cref="LlamaDevices.ProbeAsync"/> by default.</param>
     /// <param name="deviceChoice">Settings' "Run models on" (<see cref="DeviceChoice"/>); Automatic by default.</param>
@@ -116,6 +116,12 @@ public sealed class ModelHost : IAsyncDisposable
     public ServerOptions? RunningOptions
     {
         get { lock (sync) return running?.Options; }
+    }
+
+    /// <summary>The drafter the running model's options named and runs without: it didn't load with it (adr/0029).</summary>
+    public string? DraftLeftOut
+    {
+        get { lock (sync) return running?.DraftLeftOut; }
     }
 
     /// <summary>
@@ -399,61 +405,74 @@ public sealed class ModelHost : IAsyncDisposable
             }
             Changed();
 
-            var port = FreePort();
-            var key = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
-            RotateLog();
-            var plan = LlamaServerLaunch.Build(backend.ServerPath, model, port, key, LogFile, launched, [.. attempt.Devices.Select(d => d.Id)]);
-            IChildProcess process;
-            try
+            // With the MTP drafter first when asked, then without it on the same device (adr/0029): a drafter
+            // that doesn't load there (an untried backend) never keeps the model from running.
+            foreach (var withDraft in launched.Draft is null ? new[] { false } : [true, false])
             {
-                process = launcher.Start(plan);
-            }
-            catch (Exception e)
-            {
-                lastError = $"llama-server ({attempt.Where}) didn't start: {e.Message}";
-                continue;
-            }
-            var baseUri = new Uri($"http://127.0.0.1:{port}");
-            string? error;
-            try
-            {
-                error = await WaitHealthyAsync(process, baseUri, backend).ConfigureAwait(false);
-            }
-            catch
-            {
-                // The host was disposed meanwhile, or worse: never leave the child behind.
-                await KillAsync(process).ConfigureAwait(false);
-                throw;
-            }
-            if (error is null)
-            {
-                var (context, hears) = await PropsAsync(baseUri, key).ConfigureAwait(false);
-                var r = new Running(model, backend, device, process, baseUri, key, new CancellationTokenSource(), launched, context, hears, note, afterLoss, choice);
-                lock (sync)
+                // Quitting while the first try failed: no second server.
+                if (Volatile.Read(ref disposed)) throw new ModelLoadException("LLMTray is quitting.");
+                var tried = withDraft ? launched : launched with { Draft = null };
+                var port = FreePort();
+                var key = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+                RotateLog();
+                var plan = LlamaServerLaunch.Build(backend.ServerPath, model, port, key, LogFile, tried, [.. attempt.Devices.Select(d => d.Id)]);
+                IChildProcess process;
+                try
                 {
-                    if (disposed)
-                    {
-                        process.Kill();
-                        process.Dispose();
-                        throw new ModelLoadException("LLMTray is quitting.");
-                    }
-                    running = r;
-                    status = HostStatus.Running;
-                    message = null;
-                    if (attempt.Key == chain.Attempts[0].Key) workedFor.Remove((model.FullPath, choice));
-                    else workedFor[(model.FullPath, choice)] = attempt.Key;
+                    process = launcher.Start(plan);
                 }
-                _ = process.Exited.ContinueWith(t => OnExited(r, t.Result), TaskScheduler.Default);
-                Changed();
-                return;
+                catch (Exception e)
+                {
+                    // The program itself didn't start: without the drafter it wouldn't either. The next device.
+                    lastError = $"llama-server ({attempt.Where}) didn't start: {e.Message}";
+                    break;
+                }
+                var baseUri = new Uri($"http://127.0.0.1:{port}");
+                string? error;
+                try
+                {
+                    error = await WaitHealthyAsync(process, baseUri, backend).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // The host was disposed meanwhile, or worse: never leave the child behind.
+                    await KillAsync(process).ConfigureAwait(false);
+                    throw;
+                }
+                if (error is null)
+                {
+                    var (context, hears) = await PropsAsync(baseUri, key).ConfigureAwait(false);
+                    var r = new Running(model, backend, device, process, baseUri, key, new CancellationTokenSource(), tried, context, hears, withDraft || launched.Draft is null ? note : DraftNote(note), afterLoss, choice,
+                        DraftLeftOut: withDraft ? null : launched.Draft);
+                    lock (sync)
+                    {
+                        if (disposed)
+                        {
+                            process.Kill();
+                            process.Dispose();
+                            throw new ModelLoadException("LLMTray is quitting.");
+                        }
+                        running = r;
+                        status = HostStatus.Running;
+                        message = null;
+                        if (attempt.Key == chain.Attempts[0].Key) workedFor.Remove((model.FullPath, choice));
+                        else workedFor[(model.FullPath, choice)] = attempt.Key;
+                    }
+                    _ = process.Exited.ContinueWith(t => OnExited(r, t.Result), TaskScheduler.Default);
+                    Changed();
+                    return;
+                }
+                await KillAsync(process).ConfigureAwait(false);
+                lastError = error;
             }
-            await KillAsync(process).ConfigureAwait(false);
-            lastError = error;
         }
         if (ordered.Count == 0) lastError = chain.Note is { } why ? $"Nothing to run the model on: {why}." : "Nothing to run the model on.";
         Fail(model, null, lastError ?? "llama-server didn't start.");
         throw new ModelLoadException(lastError ?? "llama-server didn't start.");
     }
+
+    static string DraftNote(string? note) =>
+        "Without the MTP drafter: the model didn't load with it." + (note is null ? "" : " " + note);
 
     /// <summary>
     /// The server's context per request, from /props (default_generation_settings.n_ctx; 0 when it doesn't answer),

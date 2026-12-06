@@ -416,6 +416,36 @@ public sealed class ProxyTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task ADrafterThatDoesntLoadIsLeftOut()
+    {
+        // adr/0029: the drafter fails to load on this device, the model loads there without it, said so;
+        // the running options are what runs, and the host says the drafter was left out (so the app
+        // doesn't ask for a restart that would fail the same way, nor miss one when MTP is turned off).
+        var asked = new ServerOptions(Draft: Path.Combine(root, "mtp-alpha.gguf"));
+        await using var drafts = new FakeLauncher { Fails = p => p.Arguments.Contains("--model-draft") };
+        await using var h = new ModelHost(drafts, () => [new LlamaBackend("cpu", "cpu")], _ => asked, Path.Combine(root, "logs-draft"));
+        await h.LoadAsync(catalog.Models[0]);
+        Assert.Equal(HostStatus.Running, h.State.Status);
+        Assert.Equal([true, false], drafts.Plans.Select(p => p.Arguments.Contains("--model-draft")));
+        Assert.Equal("Without the MTP drafter: the model didn't load with it.", h.State.Note);
+        Assert.Equal(asked with { Draft = null }, h.RunningOptions);
+        Assert.Equal(asked.Draft, h.DraftLeftOut);
+    }
+
+    [Fact]
+    public async Task ADrafterThatLoadsIsUsed()
+    {
+        var asked = new ServerOptions(Draft: Path.Combine(root, "mtp-alpha.gguf"));
+        await using var drafts = new FakeLauncher();
+        await using var h = new ModelHost(drafts, () => [new LlamaBackend("cpu", "cpu")], _ => asked, Path.Combine(root, "logs-draft2"));
+        await h.LoadAsync(catalog.Models[0]);
+        Assert.Equal(1, drafts.Starts);
+        Assert.Contains("--model-draft", drafts.Plans[0].Arguments);
+        Assert.Null(h.State.Note);
+        Assert.Null(h.DraftLeftOut);
+    }
+
+    [Fact]
     public async Task SaysWhyWhenTheChosenCardIsGone()
     {
         await using var cards = new FakeLauncher();

@@ -347,6 +347,7 @@
  "Temporary chat: not saved": "Chat sementara: tidak disimpan",
  "Text and images.": "Teks dan gambar.",
  "Text and images. Needs 16 GB of GPU or system memory.": "Teks dan gambar. Membutuhkan 16 GB memori GPU atau sistem.",
+ "Text and images. Needs 40 GB of GPU or system memory.": "Teks dan gambar. Membutuhkan 40 GB memori GPU atau sistem.",
  "That can't be a note: no links, file paths or keys, and at most 160 characters.": "Itu tidak bisa menjadi catatan: tidak boleh ada tautan, jalur file, atau kunci, dan maksimal 160 karakter.",
  "That config couldn't be read: {0}": "Konfigurasi itu tidak dapat dibaca: {0}",
  "That folder can't be allowed: it's a drive, your whole user folder or a system folder. Pick a folder in it.": "Folder itu tidak bisa diizinkan: itu adalah drive, seluruh folder pengguna Anda, atau folder sistem. Pilih folder di dalamnya.",

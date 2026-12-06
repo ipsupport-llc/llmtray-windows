@@ -347,6 +347,7 @@
  "Temporary chat: not saved": "Czat tymczasowy: niezapisany",
  "Text and images.": "Tekst i obrazy.",
  "Text and images. Needs 16 GB of GPU or system memory.": "Tekst i obrazy. Wymaga 16 GB pamięci GPU lub systemowej.",
+ "Text and images. Needs 40 GB of GPU or system memory.": "Tekst i obrazy. Wymaga 40 GB pamięci GPU lub systemowej.",
  "That can't be a note: no links, file paths or keys, and at most 160 characters.": "To nie może być notatka: bez linków, ścieżek do plików ani kluczy, i maksymalnie 160 znaków.",
  "That config couldn't be read: {0}": "Nie można odczytać tej konfiguracji: {0}",
  "That folder can't be allowed: it's a drive, your whole user folder or a system folder. Pick a folder in it.": "Na ten folder nie można zezwolić: to dysk, cały folder użytkownika lub folder systemowy. Wybierz folder w jego obrębie.",

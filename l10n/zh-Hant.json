@@ -347,6 +347,7 @@
  "Temporary chat: not saved": "臨時對話：未儲存",
  "Text and images.": "文字與圖片。",
  "Text and images. Needs 16 GB of GPU or system memory.": "文字與圖片。需要 16 GB GPU 或系統記憶體。",
+ "Text and images. Needs 40 GB of GPU or system memory.": "文字與圖片。需要 40 GB GPU 或系統記憶體。",
  "That can't be a note: no links, file paths or keys, and at most 160 characters.": "那不能當作註記：不可包含連結、檔案路徑或金鑰，且最多 160 個字元。",
  "That config couldn't be read: {0}": "無法讀取該設定：{0}",
  "That folder can't be allowed: it's a drive, your whole user folder or a system folder. Pick a folder in it.": "無法允許該資料夾：它是磁碟機、整個使用者資料夾或系統資料夾。請在其中選擇一個子資料夾。",

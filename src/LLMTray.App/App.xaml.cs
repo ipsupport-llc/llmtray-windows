@@ -231,7 +231,9 @@ public partial class App : Application
         {
             Library.Rescan();
             // A model downloaded: a count only (adr/0019). Not the embedding model memory uses.
-            if (job.Items.Any(i => i.Destination.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) && !i.Destination.Contains("embedder", StringComparison.OrdinalIgnoreCase)))
+            // Nor a model's MTP drafter: no model to chat with.
+            if (job.Items.Any(i => i.Destination.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) && !i.Destination.Contains("embedder", StringComparison.OrdinalIgnoreCase)
+                && !ModelCatalog.IsDraft(Path.GetFileName(i.Destination))))
             {
                 Telemetry?.Record(LLMTray.Core.Telemetry.TelemetryFeature.ModelDownload);
             }
@@ -258,7 +260,12 @@ public partial class App : Application
 
         Profiles = new LLMTray.Core.Profiles.ProfileManager(
             new LLMTray.Core.Profiles.ProfileStore(Path.Combine(DataFolder, "profiles")), () => Settings.ContextSize);
-        Profiles.Changed += () => dispatcher.TryEnqueue(() => ProfilesChanged?.Invoke());
+        Profiles.Changed += () => dispatcher.TryEnqueue(() =>
+        {
+            ProfilesChanged?.Invoke();
+            // Speculative decoding turned on for the loaded model: its drafter is fetched now.
+            if (Host?.State is { Status: HostStatus.Loading or HostStatus.Running, Model: { } loaded }) FetchDraft(loaded);
+        });
         var webFetch = new LLMTray.Core.Tools.WebFetch(Web,
             $"LLMTray-Windows/{typeof(App).Assembly.GetName().Version?.ToString(3) ?? "dev"} (https://github.com/ipsupport-llc/llmtray-windows)");
         Tools = new LLMTray.Core.Tools.ToolBox(LLMTray.Core.Tools.ToolCatalog.MakeTools(), enabled =>
@@ -285,7 +292,8 @@ public partial class App : Application
         McpSignIn.Changed += () => dispatcher.TryEnqueue(() => McpChanged?.Invoke());
         mcpStore.Changed += () => dispatcher.TryEnqueue(() => McpChanged?.Invoke());
         var runtimeRoot = RuntimeRoot;
-        Host = new ModelHost(launcher, () => LlamaRuntime.Find(runtimeRoot), m => Profiles.ResolvedFor(m.FullPath).ServerOptions,
+        // The model as the folder has it now: a drafter downloaded since it was listed counts (adr/0029).
+        Host = new ModelHost(launcher, () => LlamaRuntime.Find(runtimeRoot), m => Profiles.ResolvedFor(m.FullPath).OptionsFor(Fresh(m)),
             Path.Combine(DataFolder, "logs"), deviceChoice: () => Settings.RunOn);
         // The state is read again when the UI thread gets to it: events from
         // different threads can arrive out of order.
@@ -370,7 +378,8 @@ public partial class App : Application
         // A fresh install opens the setup wizard instead (adr/0010).
         if (!SignInStartup.StartedInBackground())
         {
-            if (LLMTray.Core.Setup.SetupWizard.ShouldOpen(Settings) && !Environment.GetCommandLineArgs().Contains("--no-setup")) ShowSetup();
+            if (LLMTray.Core.Setup.SetupWizard.OpensAtStart(Settings, Library.Current.Models.Count, Downloads.State.IsActive, Directory.Exists(ModelsFolder))
+                && !Environment.GetCommandLineArgs().Contains("--no-setup")) ShowSetup(atStart: true);
             else ShowChat();
         }
         ListenForSecondLaunch();
@@ -434,9 +443,15 @@ public partial class App : Application
     public IReadOnlyList<LlamaBackend> Runtimes => LlamaRuntime.Find(RuntimeRoot);
 
     /// <summary>The first-run wizard (also from Settings › General and the tray menu).</summary>
-    public void ShowSetup()
+    /// <summary>The wizard was opened at start for a PC with nothing to chat with: closing it leads to the chat.</summary>
+    internal bool SetupAtStart { get; private set; }
+
+    public void ShowSetup() => ShowSetup(atStart: false);
+
+    void ShowSetup(bool atStart)
     {
         if (Quitting) return;
+        if (setupWindow is null) SetupAtStart = atStart;
         setupWindow ??= new SetupWindow();
         setupWindow.AppWindow.Show();
         setupWindow.Activate();
@@ -444,7 +459,11 @@ public partial class App : Application
 
     internal void SetupClosed(SetupWindow closed, bool showWindow)
     {
-        if (setupWindow == closed) setupWindow = null;
+        if (setupWindow == closed)
+        {
+            setupWindow = null;
+            SetupAtStart = false;
+        }
         // After a first run: the chat, open before the wizard goes.
         if (showWindow) ShowChat();
     }
@@ -547,16 +566,57 @@ public partial class App : Application
     /// runs with: the window offers a restart (never automatic: it would cut
     /// requests off).
     /// </summary>
-    public bool RestartNeeded =>
-        Host.State is { Status: HostStatus.Running, Model: { } model } && Host.RunningOptions is { } running
-        && running != Profiles.ResolvedFor(model.FullPath).ServerOptions;
+    public bool RestartNeeded
+    {
+        get
+        {
+            if (Host.State is not { Status: HostStatus.Running, Model: { } model } || Host.RunningOptions is not { } running) return false;
+            var wanted = Profiles.ResolvedFor(model.FullPath).OptionsFor(Fresh(model));
+            // The drafter that didn't load here (adr/0029): asking again would fail the same way. Another one would be new.
+            if (Host.DraftLeftOut is { } left && string.Equals(wanted.Draft, left, StringComparison.OrdinalIgnoreCase)) wanted = wanted with { Draft = null };
+            return running != wanted;
+        }
+    }
+
+    /// <summary>The model as the models folder lists it now (its drafter may have arrived since), else as given.</summary>
+    ModelEntry Fresh(ModelEntry model) =>
+        Library.Current.Models.FirstOrDefault(m => string.Equals(m.FullPath, model.FullPath, StringComparison.OrdinalIgnoreCase)) ?? model;
+
+    readonly HashSet<string> draftsFetched = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The MTP drafter a model's profile asks for and the folder lacks (adr/0029): queued once per
+    /// run of the app, from the download source chosen in Settings when the model is there. The model
+    /// runs without it meanwhile; once it's in, the window offers the restart that uses it.
+    /// </summary>
+    async void FetchDraft(ModelEntry model)
+    {
+        // On, and not overridden by a drafter of the extra arguments' own: the same test as the launch.
+        var resolved = Profiles.ResolvedFor(model.FullPath);
+        var wanted = resolved.MtpDrafter && !LlamaServerLaunch.ChoosesDrafter(resolved.LlamaServerArgs);
+        var featured = LLMTray.Core.Downloads.FeaturedModels.DraftToFetch(wanted, Fresh(model));
+        // Once per model file (another models folder's copy is another), and not while one is queued.
+        if (featured is null || Downloads.Has(featured.DraftTitle) || !draftsFetched.Add(model.FullPath)) return;
+        var source = featured.IsOn(Settings.DownloadSource) ? Settings.DownloadSource
+            : featured.IsOn(DownloadSource.HuggingFace) ? DownloadSource.HuggingFace : DownloadSource.Kaggle;
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            if (await featured.DraftJobAsync(Sources[source], model.FullPath, timeout.Token) is { } job) Downloads.Enqueue(job);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            // Not asked again in this run: the host's state changes with every request, and a source
+            // that's down would be asked each time. The next start of the app tries again.
+        }
+    }
 
     public async Task RestartAsync()
     {
         if (Host.State is not { Status: HostStatus.Running, Model: { } model }) return;
         try
         {
-            await Host.RestartAsync(model);
+            await Host.RestartAsync(Fresh(model));
         }
         catch (ModelLoadException)
         {
@@ -651,6 +711,7 @@ public partial class App : Application
 
     void OnHostChanged(HostState state)
     {
+        if (state.Status is HostStatus.Loading or HostStatus.Running && state.Model is { } loading) FetchDraft(loading);
         if (state.Status == HostStatus.Running && state.Model is { } model && Settings.LastModel != model.RelativePath)
         {
             UpdateSettings(Settings with { LastModel = model.RelativePath });

@@ -347,6 +347,7 @@
  "Temporary chat: not saved": "Временный чат: не сохранён",
  "Text and images.": "Текст и изображения.",
  "Text and images. Needs 16 GB of GPU or system memory.": "Текст и изображения. Требуется 16 ГБ памяти GPU или системы.",
+ "Text and images. Needs 40 GB of GPU or system memory.": "Текст и изображения. Требуется 40 ГБ памяти GPU или системы.",
  "That can't be a note: no links, file paths or keys, and at most 160 characters.": "Это не может быть заметкой: никаких ссылок, путей к файлам или ключей, и не более 160 символов.",
  "That config couldn't be read: {0}": "Не удалось прочитать эту конфигурацию: {0}",
  "That folder can't be allowed: it's a drive, your whole user folder or a system folder. Pick a folder in it.": "Этой папке нельзя дать доступ: это диск, ваша папка пользователя целиком или системная папка. Выберите папку внутри неё.",

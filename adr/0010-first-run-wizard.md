@@ -9,7 +9,10 @@ install (`settings.json` has no `setupCompleted` and no model was ever
 loaded). Every step can be skipped; nothing is downloaded or turned on
 unless the user picks it. Closing it, or Finish, counts as done
 (`setupCompleted: 1`) and opens the main window; Settings › General and
-the tray menu open it again.
+the tray menu open it again. It also opens again at start when the models
+folder is there but has no model and none is downloading (2026-12-06, the maintainer):
+someone who closed it without picking one and came back later gets the
+help again instead of an empty chat.
 
 Steps:
 
