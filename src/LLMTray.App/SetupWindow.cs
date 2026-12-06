@@ -385,7 +385,9 @@ sealed class SetupWindow : Window
         body.Children.Add(Ui.Card(
             Ui.Row(L.T("Processor"), null, Ui.Value(ProcessorName() ?? "—")),
             Ui.Row(L.T("Memory"), null, Ui.Value(Ui.Size(memory))),
-            Ui.Row(L.T("Graphics"), L.T("Vulkan when this PC has a GPU it can use, otherwise the CPU."), Ui.Value(hardware ?? L.T("Checking…"))),
+            // The cards (or why there are none) under the title, whole: beside it they were cut at 300 px.
+            Ui.StackedRow(L.T("Graphics"), L.T("Vulkan when this PC has a GPU it can use, otherwise the CPU."),
+                new TextBlock { Text = hardware ?? L.T("Checking…"), Foreground = Ui.Secondary, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true }),
             Ui.Row(L.T("Free disk space"), App.Current.ModelsFolder, Ui.Value(free is long f ? Ui.Size(f) : "—")),
             Ui.Row(L.T("The runtime"), L.T("llama.cpp comes with LLMTray: nothing to install."), Ui.Value(L.T("Ready")))));
     }
