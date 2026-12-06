@@ -17,8 +17,10 @@ template in its GGUF header (`tokenizer.chat_template`, cached per file):
   model is sent and shown as Low. The template raises on any other level
   and on a level that disagrees with `enable_thinking`, which llama-server
   sets to true unless the request says otherwise (llama.cpp#33743), so
-  every request says both: `enable_thinking` false only with off, and the
-  app's titles send false with off.
+  chat requests say both (`enable_thinking` false only with off) and the
+  app's titles send false with off. Compaction and background work send
+  `enable_thinking: false` alone, which the template reads as off; a
+  server-wide default level in Extra server arguments would clash there.
 - `enable_thinking`, `<think>`, `<|channel>` or `<|think` (Qwen 3.5,
   Gemma 4, Nemotron, LFM2.5 Thinking): a budget. Off is
   `enable_thinking: false` alone (see below), or `thinking_budget_tokens: 0`
