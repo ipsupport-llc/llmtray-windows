@@ -370,7 +370,8 @@ public partial class App : Application
         // A fresh install opens the setup wizard instead (adr/0010).
         if (!SignInStartup.StartedInBackground())
         {
-            if (LLMTray.Core.Setup.SetupWizard.ShouldOpen(Settings) && !Environment.GetCommandLineArgs().Contains("--no-setup")) ShowSetup();
+            if (LLMTray.Core.Setup.SetupWizard.OpensAtStart(Settings, Library.Current.Models.Count, Downloads.State.IsActive)
+                && !Environment.GetCommandLineArgs().Contains("--no-setup")) ShowSetup();
             else ShowChat();
         }
         ListenForSecondLaunch();

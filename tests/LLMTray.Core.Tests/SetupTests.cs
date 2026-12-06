@@ -15,6 +15,12 @@ public sealed class SetupTests
         Assert.True(SetupWizard.ShouldOpen(new AppSettings()));
         Assert.False(SetupWizard.ShouldOpen(new AppSettings { SetupCompleted = 1 }));
         Assert.False(SetupWizard.ShouldOpen(new AppSettings { LastModel = "gemma" }));
+        // Closed without a model, back later with none: the wizard again, unless one is downloading.
+        var closed = new AppSettings { SetupCompleted = 1 };
+        Assert.True(SetupWizard.OpensAtStart(closed, models: 0, downloading: false));
+        Assert.False(SetupWizard.OpensAtStart(closed, models: 0, downloading: true));
+        Assert.False(SetupWizard.OpensAtStart(closed, models: 2, downloading: false));
+        Assert.True(SetupWizard.OpensAtStart(new AppSettings(), models: 2, downloading: false));
     }
 
     [Theory]
