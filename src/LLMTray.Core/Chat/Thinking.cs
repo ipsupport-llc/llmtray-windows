@@ -14,6 +14,11 @@ public enum ThinkingStyle
     BudgetOnly,
     /// <summary>Its own effort levels (gpt-oss's reasoning_effort).</summary>
     Levels,
+    /// <summary>
+    /// Its own effort levels, one of them off (Qwen 4: xhigh, high, low, off). The template
+    /// rejects any other level, and enable_thinking false beside any level but off.
+    /// </summary>
+    OffLevels,
 }
 
 /// <summary>
@@ -42,7 +47,11 @@ public static class Thinking
     public static ThinkingStyle Style(string? chatTemplate)
     {
         if (string.IsNullOrEmpty(chatTemplate)) return ThinkingStyle.None;
-        if (chatTemplate.Contains("reasoning_effort", StringComparison.Ordinal)) return ThinkingStyle.Levels;
+        if (chatTemplate.Contains("reasoning_effort", StringComparison.Ordinal))
+        {
+            return chatTemplate.Contains("'off'", StringComparison.Ordinal) || chatTemplate.Contains("\"off\"", StringComparison.Ordinal)
+                ? ThinkingStyle.OffLevels : ThinkingStyle.Levels;
+        }
         if (chatTemplate.Contains("enable_thinking", StringComparison.Ordinal)) return ThinkingStyle.Budget;
         foreach (var marker in new[] { "<think>", "<|channel>", "<|think" })
         {
@@ -83,6 +92,13 @@ public static class Thinking
                 o["chat_template_kwargs"] = new System.Text.Json.Nodes.JsonObject
                 {
                     ["reasoning_effort"] = effort switch { ThinkingEffort.Medium => "medium", ThinkingEffort.High => "high", _ => "low" },
+                };
+                break;
+            case (ThinkingStyle.OffLevels, _):
+                // No medium among them: Medium is low. High is the template's own default.
+                o["chat_template_kwargs"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["reasoning_effort"] = effort switch { ThinkingEffort.Off => "off", ThinkingEffort.High => "high", _ => "low" },
                 };
                 break;
         }

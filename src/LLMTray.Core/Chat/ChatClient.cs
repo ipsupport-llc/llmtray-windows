@@ -1877,6 +1877,7 @@ public sealed class ChatClient(HttpClient http, Uri apiBase, ChatStore store)
         if (!options.Thinking)
         {
             // The app's own one-shot requests: as little thinking as the template allows.
+            // Qwen 4 (OffLevels) reads enable_thinking false alone as off, and rejects it beside a level.
             body["chat_template_kwargs"] = new JsonObject { ["enable_thinking"] = false };
             if (options.Style == ThinkingStyle.Levels)
             {

@@ -13,6 +13,7 @@ public sealed class ThinkingTests
         Assert.Equal(ThinkingStyle.Budget, Thinking.Style("{% if enable_thinking %}<think>{% endif %}"));
         Assert.Equal(ThinkingStyle.BudgetOnly, Thinking.Style("<|channel>thought"));
         Assert.Equal(ThinkingStyle.Levels, Thinking.Style("Reasoning: {{ reasoning_effort }}"));
+        Assert.Equal(ThinkingStyle.OffLevels, Thinking.Style("{%- if reasoning_effort not in ('xhigh', 'high', 'low', 'off') -%}"));
     }
 
     [Fact]
@@ -30,6 +31,11 @@ public sealed class ThinkingTests
         Assert.Equal(2048, Thinking.Fields(ThinkingStyle.BudgetOnly, ThinkingEffort.Medium)["thinking_budget_tokens"]!.GetValue<int>());
         Assert.Equal(512, Thinking.Fields(ThinkingStyle.Budget, ThinkingEffort.Low)["thinking_budget_tokens"]!.GetValue<int>());
         Assert.Equal("low", Thinking.Fields(ThinkingStyle.Levels, ThinkingEffort.Off)["chat_template_kwargs"]!["reasoning_effort"]!.GetValue<string>());
+        // Qwen 4: off is its own level, and there's no medium.
+        Assert.Equal("off", Thinking.Fields(ThinkingStyle.OffLevels, ThinkingEffort.Off)["chat_template_kwargs"]!["reasoning_effort"]!.GetValue<string>());
+        Assert.Equal("low", Thinking.Fields(ThinkingStyle.OffLevels, ThinkingEffort.Medium)["chat_template_kwargs"]!["reasoning_effort"]!.GetValue<string>());
+        Assert.Equal("high", Thinking.Fields(ThinkingStyle.OffLevels, ThinkingEffort.High)["chat_template_kwargs"]!["reasoning_effort"]!.GetValue<string>());
+        Assert.Null(Thinking.BudgetToTell(ThinkingStyle.OffLevels, ThinkingEffort.Low));
         Assert.Equal(2048, Thinking.BudgetToTell(ThinkingStyle.Budget, ThinkingEffort.Medium));
         Assert.Null(Thinking.BudgetToTell(ThinkingStyle.Levels, ThinkingEffort.Medium));
     }
