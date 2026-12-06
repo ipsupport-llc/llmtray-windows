@@ -166,7 +166,7 @@ sealed partial class ChatWindow : Window
         var efforts = new MenuFlyout();
         foreach (var effort in Enum.GetValues<ThinkingEffort>())
         {
-            var item = new MenuFlyoutItem { Text = EffortName(effort) };
+            var item = new MenuFlyoutItem { Text = EffortName(effort), Tag = effort };
             item.Click += (_, _) =>
             {
                 App.Current.UpdateSettings(App.Current.Settings with { ThinkingEffort = effort });
@@ -311,9 +311,19 @@ sealed partial class ChatWindow : Window
         if (key == renderedThinking) return;
         renderedThinking = key;
         thinking.Visibility = style == ThinkingStyle.None ? Visibility.Collapsed : Visibility.Visible;
+        // Only the levels the model has (Qwen 4: no Medium), and the one that's sent.
+        var offered = Thinking.Offered(style);
+        if (thinking.Flyout is MenuFlyout menu)
+        {
+            foreach (var item in menu.Items)
+            {
+                if (item.Tag is ThinkingEffort e) item.Visibility = offered.Contains(e) ? Visibility.Visible : Visibility.Collapsed;
+            }
+        }
+        var effective = Thinking.Effective(style, app.Settings.ThinkingEffort);
         // Short on the button (a lightbulb and the level, Mac: the brain and the level); whole for screen readers.
-        var label = L.F("Thinking effort: {0}", EffortName(app.Settings.ThinkingEffort));
-        var shown = Ui.Horizontal(new FontIcon { Glyph = "\uEA80", FontSize = 13 }, new TextBlock { Text = EffortName(app.Settings.ThinkingEffort), FontSize = 12 });
+        var label = L.F("Thinking effort: {0}", EffortName(effective));
+        var shown = Ui.Horizontal(new FontIcon { Glyph = "\uEA80", FontSize = 13 }, new TextBlock { Text = EffortName(effective), FontSize = 12 });
         shown.Spacing = 6;
         thinking.Content = shown;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(thinking, label);

@@ -1877,12 +1877,8 @@ public sealed class ChatClient(HttpClient http, Uri apiBase, ChatStore store)
         if (!options.Thinking)
         {
             // The app's own one-shot requests: as little thinking as the template allows.
-            body["chat_template_kwargs"] = new JsonObject { ["enable_thinking"] = false };
-            if (options.Style == ThinkingStyle.Levels)
-            {
-                body["chat_template_kwargs"]!["reasoning_effort"] = "low";
-            }
-            else if (Chat.Thinking.UsesBudget(options.Style))
+            body["chat_template_kwargs"] = Chat.Thinking.OneShotKwargs(options.Style);
+            if (Chat.Thinking.UsesBudget(options.Style))
             {
                 body["thinking_budget_tokens"] = 0;
             }
