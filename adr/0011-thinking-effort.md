@@ -11,11 +11,14 @@ template in its GGUF header (`tokenizer.chat_template`, cached per file):
 
 - `reasoning_effort` in the template (gpt-oss): its own levels, sent as
   `chat_template_kwargs.reasoning_effort`; Off is low.
-- `reasoning_effort` with an `'off'` level (Qwen 4: xhigh, high, low, off;
-  added 2026-12-06): Off is off, Low and Medium are low (it has no medium),
-  High is high. The template raises on any other level, and on
-  `enable_thinking: false` beside a level other than off, so the app's
-  titles send `enable_thinking: false` alone.
+- `reasoning_effort` with an `'off'` level and no `'medium'` (Qwen 4:
+  xhigh, high, low, off; added 2026-12-06): Off is off, Low is low, High
+  is high; the picker has no Medium, and a Medium chosen for another
+  model is sent and shown as Low. The template raises on any other level
+  and on a level that disagrees with `enable_thinking`, which llama-server
+  sets to true unless the request says otherwise (llama.cpp#33743), so
+  every request says both: `enable_thinking` false only with off, and the
+  app's titles send false with off.
 - `enable_thinking`, `<think>`, `<|channel>` or `<|think` (Qwen 3.5,
   Gemma 4, Nemotron, LFM2.5 Thinking): a budget. Off is
   `enable_thinking: false` alone (see below), or `thinking_budget_tokens: 0`
