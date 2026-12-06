@@ -347,6 +347,7 @@
  "Temporary chat: not saved": "Geçici sohbet: kaydedilmedi",
  "Text and images.": "Metin ve resimler.",
  "Text and images. Needs 16 GB of GPU or system memory.": "Metin ve resimler. 16 GB GPU veya sistem belleği gerekir.",
+ "Text and images. Needs 40 GB of GPU or system memory.": "Metin ve resimler. 40 GB GPU veya sistem belleği gerekir.",
  "That can't be a note: no links, file paths or keys, and at most 160 characters.": "Bu bir not olamaz: bağlantı, dosya yolu veya anahtar yok, ve en fazla 160 karakter.",
  "That config couldn't be read: {0}": "Bu yapılandırma okunamadı: {0}",
  "That folder can't be allowed: it's a drive, your whole user folder or a system folder. Pick a folder in it.": "O klasöre izin verilemez: bu bir sürücü, tüm kullanıcı klasörünüz veya bir sistem klasörüdür. İçindeki bir klasörü seçin.",

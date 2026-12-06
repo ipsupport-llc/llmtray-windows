@@ -347,6 +347,7 @@
  "Temporary chat: not saved": "临时对话：未保存",
  "Text and images.": "文本和图片。",
  "Text and images. Needs 16 GB of GPU or system memory.": "文本和图片。需要 16 GB GPU 或系统内存。",
+ "Text and images. Needs 40 GB of GPU or system memory.": "文本和图片。需要 40 GB GPU 或系统内存。",
  "That can't be a note: no links, file paths or keys, and at most 160 characters.": "这不能作为笔记：不得包含链接、文件路径或密钥，且最多 160 个字符。",
  "That config couldn't be read: {0}": "无法读取该配置：{0}",
  "That folder can't be allowed: it's a drive, your whole user folder or a system folder. Pick a folder in it.": "无法允许该文件夹：它是一个驱动器、整个用户文件夹或系统文件夹。请选择其内部的某个文件夹。",
