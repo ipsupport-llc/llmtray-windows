@@ -16,7 +16,8 @@ template in its GGUF header (`tokenizer.chat_template`, cached per file):
   is high; the picker has no Medium, and a Medium chosen for another
   model is sent and shown as Low. The template raises on any other level
   and on a level that disagrees with `enable_thinking`, which llama-server
-  sets to true unless the request says otherwise (llama.cpp#33743), so
+  b13024 sets to true for a thinking template unless the request (or a
+  server started with `--reasoning off`) says otherwise (llama.cpp#33743), so
   chat requests say both (`enable_thinking` false only with off) and the
   app's titles send false with off. Compaction and background work send
   `enable_thinking: false` alone, which the template reads as off; a
