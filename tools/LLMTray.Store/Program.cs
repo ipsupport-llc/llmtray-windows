@@ -52,7 +52,9 @@ static async Task SubmitAsync(string app, string package, IReadOnlyDictionary<st
         : [];
     Console.WriteLine(screenshots.Count > 0 ? $"screenshots: {string.Join(", ", screenshots)}" : "screenshots: none given, the published ones stay");
 
-    using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
+    // Partner Center's own calls answer in seconds: a hung one fails in two minutes, not thirty
+    // (the upload has its own client and timeout).
+    using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(2) };
     http.DefaultRequestHeaders.UserAgent.ParseAdd("LLMTray-Store-Submit");
     var token = await TokenAsync(http, Env("PARTNER_CENTER_TENANT_ID"), Env("PARTNER_CENTER_CLIENT_ID"), Env("PARTNER_CENTER_CLIENT_SECRET"));
     http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -98,15 +100,40 @@ static async Task SubmitAsync(string app, string package, IReadOnlyDictionary<st
     Console.WriteLine("uploaded");
 
     // A token lasts an hour; the upload may have taken much of it.
-    http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await TokenAsync(http, Env("PARTNER_CENTER_TENANT_ID"), Env("PARTNER_CENTER_CLIENT_ID"), Env("PARTNER_CENTER_CLIENT_SECRET")));
-    await JsonAsync(http, HttpMethod.Post, $"{root}/submissions/{id}/commit");
-    // Committing checks the submission; certification itself takes hours to days and isn't waited for.
-    for (var wait = 0; ; wait++)
+    http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+        await Retrying("sign-in", () => TokenAsync(http, Env("PARTNER_CENTER_TENANT_ID"), Env("PARTNER_CENTER_CLIENT_ID"), Env("PARTNER_CENTER_CLIENT_SECRET"))));
+    // The commit after a long upload: a dropped connection (v0.1.12's run) mustn't leave a finished
+    // submission uncommitted. Whether a commit whose answer was lost was taken is read from its status
+    // (every 20 s for about two minutes) before another is sent, and only a last look of PendingCommit sends one.
+    var statusUrl = $"{root}/submissions/{id}/status";
+    for (var attempt = 1; ; attempt++)
     {
-        var state = await JsonAsync(http, HttpMethod.Get, $"{root}/submissions/{id}/status");
+        try
+        {
+            await JsonAsync(http, HttpMethod.Post, $"{root}/submissions/{id}/commit");
+            break;
+        }
+        catch (Exception e) when (Transient(e) || (attempt > 1 && e is HttpRequestException { StatusCode: System.Net.HttpStatusCode.Conflict }))
+        {
+            // A 409 to a repeated commit may be the earlier one taken, or a real refusal: the status tells.
+            Console.WriteLine($"commit: {e.Message}; checking whether it was taken");
+            var taken = await TakenAsync(http, statusUrl);
+            if (taken == true) break;
+            if (taken is null) throw new InvalidOperationException($"submission {id}: its status didn't say whether the commit was taken: see Partner Center", e);
+            if (attempt >= 4 || !Transient(e)) throw;
+        }
+    }
+    // Committing checks the submission; certification itself takes hours to days and isn't waited for.
+    // About 30 minutes by the clock, on a fresh token: the commit's retries may have used some of the last one's hour.
+    http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+        await Retrying("sign-in", () => TokenAsync(http, Env("PARTNER_CENTER_TENANT_ID"), Env("PARTNER_CENTER_CLIENT_ID"), Env("PARTNER_CENTER_CLIENT_SECRET"))));
+    var checking = System.Diagnostics.Stopwatch.StartNew();
+    while (true)
+    {
+        var state = await Retrying("status", () => JsonAsync(http, HttpMethod.Get, $"{root}/submissions/{id}/status"));
         var status = (string?)state["status"] ?? "";
         // Before the commit is taken up, and while it's checked: wait.
-        if (status is "CommitStarted" or "PendingCommit" or "None" && wait < 60)
+        if (status is "CommitStarted" or "PendingCommit" or "None" && checking.Elapsed < TimeSpan.FromMinutes(30))
         {
             await Task.Delay(TimeSpan.FromSeconds(30));
             continue;
@@ -164,6 +191,69 @@ static async Task UploadAsync(string upload, string file)
     Console.WriteLine($"uploaded {ids.Count} blocks");
 }
 
+/// <summary>
+/// Whether the submission's commit was taken, looked at every 20 s for about two minutes by the
+/// clock (a slow last read can stretch that to about four): true once its status is past PendingCommit (anything but PendingCommit, None or
+/// nothing), false only when the last look still said PendingCommit, null when the last look
+/// said nothing known (None, no status, a failed read): then nothing is sent again.
+/// </summary>
+static async Task<bool?> TakenAsync(HttpClient http, string statusUrl)
+{
+    bool? taken = null;
+    var looking = System.Diagnostics.Stopwatch.StartNew();
+    while (looking.Elapsed < TimeSpan.FromMinutes(2))
+    {
+        await Task.Delay(TimeSpan.FromSeconds(20));
+        string? status;
+        try
+        {
+            status = (string?)(await JsonAsync(http, HttpMethod.Get, statusUrl))["status"];
+        }
+        catch (Exception e) when (Transient(e))
+        {
+            taken = null;
+            continue;
+        }
+        switch (status)
+        {
+            case "PendingCommit":
+                taken = false;
+                break;
+            case null or "" or "None":
+                taken = null;
+                break;
+            default:
+                return true;
+        }
+    }
+    return taken;
+}
+
+/// <summary>A dropped connection, a timeout or a 5xx: worth another try. A 4xx is an answer.</summary>
+static bool Transient(Exception e) => e switch
+{
+    HttpRequestException h => h.StatusCode is null || (int)h.StatusCode >= 500,
+    TaskCanceledException => true,
+    _ => false,
+};
+
+/// <summary>A request that changes nothing (a read, a sign-in), tried up to three times.</summary>
+static async Task<T> Retrying<T>(string what, Func<Task<T>> request)
+{
+    for (var attempt = 1; ; attempt++)
+    {
+        try
+        {
+            return await request();
+        }
+        catch (Exception e) when (Transient(e) && attempt < 3)
+        {
+            Console.WriteLine($"{what}: {e.Message}; trying again");
+            await Task.Delay(TimeSpan.FromSeconds(10 * attempt));
+        }
+    }
+}
+
 static async Task<string> TokenAsync(HttpClient http, string tenant, string client, string secret)
 {
     using var form = new FormUrlEncodedContent(new Dictionary<string, string>
@@ -175,7 +265,7 @@ static async Task<string> TokenAsync(HttpClient http, string tenant, string clie
     });
     using var response = await http.PostAsync($"https://login.microsoftonline.com/{Uri.EscapeDataString(tenant)}/oauth2/token", form);
     var body = await response.Content.ReadAsStringAsync();
-    if (!response.IsSuccessStatusCode) throw new HttpRequestException($"sign-in: {(int)response.StatusCode}: Partner Center refused the credentials");
+    if (!response.IsSuccessStatusCode) throw new HttpRequestException($"sign-in: {(int)response.StatusCode}: Partner Center refused the credentials", null, response.StatusCode);
     return (string?)JsonNode.Parse(body)?["access_token"] ?? throw new HttpRequestException("sign-in: no token");
 }
 
@@ -190,7 +280,7 @@ static async Task<JsonObject> JsonAsync(HttpClient http, HttpMethod method, stri
     {
         // The app has the Developer role (adr/0025); if the Store wants Manager for this, that's what a refusal looks like.
         var hint = (int)response.StatusCode is 401 or 403 ? " (if the Entra app's Partner Center role is Developer, try Manager: adr/0025)" : "";
-        throw new HttpRequestException($"{method} {new Uri(url).AbsolutePath}: {(int)response.StatusCode} {text}{hint}");
+        throw new HttpRequestException($"{method} {new Uri(url).AbsolutePath}: {(int)response.StatusCode} {text}{hint}", null, response.StatusCode);
     }
     return text.Length == 0 ? [] : JsonNode.Parse(text) as JsonObject ?? [];
 }
