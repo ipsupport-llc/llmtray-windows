@@ -109,6 +109,25 @@ static class Screenshots
                     withKey.ShowPage("general");
                 }
             }
+            // Get models: a search in Another repository, live against the source the app is set to.
+            await ExtraAsync(folder, async () =>
+            {
+                if (app.Chat is not { } over) return;
+                app.ShowChat();
+                await Task.Delay(800);
+                var dialog = new DownloadDialog { XamlRoot = over.Content.XamlRoot };
+                var shown = dialog.ShowAsync();
+                try
+                {
+                    await Task.Delay(1000);
+                    await dialog.SearchScreenshotAsync("roman220220", Path.Combine(folder, "download-search.png"), SaveElementAsync);
+                }
+                finally
+                {
+                    dialog.Hide();
+                    await shown;
+                }
+            });
             // The setup wizard (adr/0010), step by step. A first run has it open; otherwise it's opened for the photographs.
             await ExtraAsync(folder, async () =>
             {

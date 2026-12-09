@@ -21,6 +21,7 @@ public sealed class DownloadTests : IAsyncDisposable
     readonly string root = Directory.CreateTempSubdirectory("llmtray-dl-").FullName;
     readonly WebApplication app;
     readonly HttpClient http = new();
+    int missingAsked;
     readonly Uri baseUri;
     bool honourRanges = true;
     int requests;
@@ -54,6 +55,39 @@ public sealed class DownloadTests : IAsyncDisposable
                 case "/hf/api/models/pub/repo/revision/main":
                     context.Response.ContentType = "application/json";
                     await context.Response.WriteAsync(new JsonObject { ["sha"] = new string('a', 40) }.ToJsonString());
+                    return;
+                case "/hf/api/models":
+                    // The search, as Hugging Face answers it; only GGUF repositories are asked for.
+                    context.Response.ContentType = "application/json";
+                    await context.Response.WriteAsync(context.Request.Query["filter"] == "gguf" && context.Request.Query["search"] == "own/qw"
+                        ? """[{"id":"own/Qwen-GGUF","downloads":1234},{"id":"own/qwen-small-GGUF"}]""" : "[]");
+                    return;
+                case "/kaggle/own/gated/gguf/v/get":
+                    // A gated model: Kaggle's own JSON refusal.
+                    context.Response.StatusCode = 403;
+                    context.Response.ContentType = "application/json";
+                    await context.Response.WriteAsync("""{"message":"Permission denied"}""");
+                    return;
+                case "/kaggle/list" when context.Request.Query["owner"] == "ghost":
+                    // An owner Kaggle doesn't know: it answers everyone's.
+                    context.Response.ContentType = "application/json";
+                    await context.Response.WriteAsync("""{"models":[{"ref":"big/mod","title":"Big","instances":[{"framework":"gguf","slug":"q4"}]}]}""");
+                    return;
+                case "/kaggle/list":
+                    // Page one has no GGUF; page two does, as a broad query can answer.
+                    context.Response.ContentType = "application/json";
+                    await context.Response.WriteAsync(context.Request.Query["owner"] != "own" || context.Request.Query["search"] != "mod"
+                        ? """{"models":[]}"""
+                        : context.Request.Query["pageToken"] == "p2"
+                            ? """{"models":[{"ref":"own/mod","title":"Mod","instances":[{"framework":"gguf","slug":"var","totalUncompressedBytes":42},{"framework":"other","slug":"mlx"}]}]}"""
+                            : """{"models":[{"ref":"own/other","title":"Other","instances":[{"framework":"other","slug":"mlx"}]}],"nextPageToken":"p2"}""");
+                    return;
+                case "/hf/api/models/owner/missing/revision/main":
+                    // What Hugging Face answers for a repository that isn't there.
+                    Interlocked.Increment(ref missingAsked);
+                    context.Response.StatusCode = 401;
+                    context.Response.ContentType = "application/json";
+                    await context.Response.WriteAsync("""{"error":"Invalid username or password."}""");
                     return;
                 case "/hf/api/models/blocked/repo/tree/main":
                     context.Response.ContentType = "text/html";
@@ -232,6 +266,45 @@ public sealed class DownloadTests : IAsyncDisposable
         await new ModelDownloader(http).DownloadAsync(item, null, CancellationToken.None);
         Assert.Equal(Payload, await File.ReadAllBytesAsync(item.Destination));
         Assert.Throws<ArgumentException>(() => kaggle.LocalFolder("own/mod"));
+    }
+
+    [Fact]
+    public async Task SearchesFindGgufRepositoriesAListingTakes()
+    {
+        var hf = new HuggingFaceSource(http, new Uri(baseUri, "hf/"));
+        var hits = await hf.SearchAsync(" own/qw ", CancellationToken.None);
+        Assert.Equal(["own/Qwen-GGUF", "own/qwen-small-GGUF"], hits.Select(h => h.Repository));
+        Assert.Equal(1234, hits[0].Downloads);
+        Assert.Null(hits[1].Downloads);
+        Assert.Empty(await hf.SearchAsync("  ", CancellationToken.None));
+
+        var kaggle = new KaggleSource(http, new Uri(baseUri, "kaggle/"));
+        // "owner/words" keeps to that owner even when Kaggle answers everyone's.
+        Assert.Empty(await kaggle.SearchAsync("ghost/mod", CancellationToken.None));
+        var found = await kaggle.SearchAsync("own/mod", CancellationToken.None);
+        // Only the GGUF variation (from the second page), as the handle a listing takes.
+        var hit = Assert.Single(found);
+        Assert.Equal("own/mod/gguf/var", hit.Repository);
+        Assert.Equal("Mod · var", hit.Title);
+        Assert.Equal(42, hit.Size);
+        Assert.Equal(["m-Q4.gguf", "mmproj-f16.gguf"], (await kaggle.ListAsync(await kaggle.PinAsync(hit.Repository, CancellationToken.None), CancellationToken.None)).Select(f => f.Name));
+    }
+
+    [Fact]
+    public async Task AMissingRepositoryIsSaidToBeNotFound()
+    {
+        var hf = new HuggingFaceSource(http, new Uri(baseUri, "hf/"));
+        var e = await Assert.ThrowsAsync<DownloadException>(() => hf.PinAsync("owner/missing", CancellationToken.None));
+        Assert.StartsWith("Not found.", e.Message);
+        // The 401 route answered it, not the fixture's default 404.
+        Assert.Equal(1, missingAsked);
+
+        // Kaggle's 403 is a refusal (a gated model), not a missing one; its missing ones name Kaggle's form.
+        var kaggle = new KaggleSource(http, new Uri(baseUri, "kaggle/"));
+        var gated = await Assert.ThrowsAsync<DownloadException>(() => kaggle.PinAsync("own/gated/gguf/v", CancellationToken.None));
+        Assert.Contains("refused", gated.Message);
+        var missing = await Assert.ThrowsAsync<DownloadException>(() => kaggle.PinAsync("own/none/gguf/v", CancellationToken.None));
+        Assert.Contains("owner/model/gguf/variation", missing.Message);
     }
 
     [Fact]
