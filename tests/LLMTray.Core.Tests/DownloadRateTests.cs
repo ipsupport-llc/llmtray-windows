@@ -33,21 +33,21 @@ public sealed class DownloadRateTests
         var job = new object();
         long bytes = 0;
         // 10 MB/s for 30 s, then 1 MB/s.
-        for (var s = 0; s <= 60; s++)
+        for (var s = 0; s <= 55; s++)
         {
             t = TimeSpan.FromSeconds(s);
             rate.Add(job, bytes);
             bytes += s < 30 ? 10_000_000 : 1_000_000;
         }
-        // At 60 s the window (40–60 s) holds only the slower speed; a 30-second one would still see 10 MB/s at 35 s.
+        // At 55 s the window (35–55 s) holds only the slower speed; a 30-second one (25–55 s) would still hold fast seconds.
         Assert.Equal(1_000_000, rate.BytesPerSecond!.Value, 3);
 
         var sparse = new DownloadRate(() => t);
         t = TimeSpan.Zero;
         sparse.Add(job, 0);
-        t = TimeSpan.FromSeconds(60);
-        sparse.Add(job, 600_000_000);
-        // Two samples a minute apart: the older one is past the window, so there's nothing recent to tell from
+        t = TimeSpan.FromSeconds(25);
+        sparse.Add(job, 250_000_000);
+        // Two samples 25 s apart: the older one is past the 20-second window, so there's nothing recent to tell from
         // (the notice's timer samples every second, so a running download never gets here).
         Assert.Null(sparse.BytesPerSecond);
     }

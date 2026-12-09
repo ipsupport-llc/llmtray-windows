@@ -227,7 +227,7 @@ sealed class Notices
                 : L.F("Downloading {0}: {1}", job.Title, Ui.Size(d.Received));
             // Under 1 KB/s it would read 0 KB/s: a stall shows by the time left going away.
             if (rate.BytesPerSecond is double speed && speed >= 1024) line += " · " + L.F("{0}/s", Ui.Size((long)speed));
-            if (rate.Left(d.Received, d.Total) is { } left) line += " · " + TimeLeft(left);
+            if (d.Sized && rate.Left(d.Received, d.Total) is { } left) line += " · " + TimeLeft(left);
             if (d.Queued > 0) line += " · " + L.F("Queued: {0}", d.Queued);
             downloadText.Text = line;
             downloadProgress.IsIndeterminate = d.Total is null;

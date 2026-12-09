@@ -298,6 +298,24 @@ public sealed class DownloadTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task TheQueueCountsOnlyNetworkBytesAsTransferred()
+    {
+        var item = Item();
+        Directory.CreateDirectory(Path.GetDirectoryName(item.Destination)!);
+        await File.WriteAllBytesAsync(item.Destination + ".part", Payload[..100_000]);
+        var queue = new DownloadQueue(new ModelDownloader(http));
+        long most = 0, received = 0;
+        queue.Changed += st => { if (st.IsActive) { most = Math.Max(most, st.Transferred); received = Math.Max(received, st.Received); } };
+        var done = new TaskCompletionSource<DownloadJob>();
+        queue.Completed += j => done.TrySetResult(j);
+        queue.Enqueue(new DownloadJob("m", [item]));
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        // The resumed file's first 100 000 bytes were on disk: received, not transferred.
+        Assert.Equal(Payload.Length, received);
+        Assert.Equal(Payload.Length - 100_000, most);
+    }
+
+    [Fact]
     public async Task AJobIsCancelledAloneWhereverItIs()
     {
         var queue = new DownloadQueue(new ModelDownloader(http));
