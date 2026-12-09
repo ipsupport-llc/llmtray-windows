@@ -194,13 +194,27 @@ sealed class Notices
         }
     }
 
+    /// <summary>The running download's speed, for the time it still needs.</summary>
+    readonly DownloadRate rate = new();
+
+    /// <summary>"2 h 5 min left", "12 min left": whole minutes, rounded up.</summary>
+    static string TimeLeft(TimeSpan left)
+    {
+        var minutes = (int)Math.Ceiling(left.TotalMinutes);
+        if (minutes <= 1) return L.T("About a minute left");
+        return minutes >= 60 ? L.F("{0} h {1} min left", minutes / 60, minutes % 60) : L.F("{0} min left", minutes);
+    }
+
     void RenderDownload(DownloadState d)
     {
+        rate.Add(d.Current, d.Received);
         if (d.Current is { } job)
         {
             var line = d.Total is long t && t > 0
                 ? L.F("Downloading {0}: {1} of {2}", job.Title, Ui.Size(d.Received), Ui.Size(t))
                 : L.F("Downloading {0}: {1}", job.Title, Ui.Size(d.Received));
+            if (rate.BytesPerSecond is double speed) line += " · " + L.F("{0}/s", Ui.Size((long)speed));
+            if (rate.Left(d.Received, d.Total) is { } left) line += " · " + TimeLeft(left);
             if (d.Queued > 0) line += " · " + L.F("Queued: {0}", d.Queued);
             downloadText.Text = line;
             downloadProgress.IsIndeterminate = d.Total is null;
