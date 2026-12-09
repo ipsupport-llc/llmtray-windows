@@ -181,6 +181,17 @@ sealed partial class DownloadDialog : ContentDialog
             await Guard(SearchSoonAsync);
             seen += $" | direct: found={found.Items.Count} status='{status.Text}'";
         }
+        // The search itself, timed, outside the field's path.
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            var hits = await App.Current.Sources[Source].SearchAsync(words, closed.Token);
+            seen += $" | call: {hits.Count} hits in {watch.ElapsedMilliseconds} ms";
+        }
+        catch (Exception e)
+        {
+            seen += $" | call: {e.GetType().Name} after {watch.ElapsedMilliseconds} ms: {e.Message}";
+        }
         File.WriteAllText(Path.ChangeExtension(path, ".txt"), seen + Environment.NewLine);
         await Task.Delay(500);
         await save(panel, path);
