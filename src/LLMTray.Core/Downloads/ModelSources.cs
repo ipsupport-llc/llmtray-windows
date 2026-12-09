@@ -156,7 +156,13 @@ public sealed class HuggingFaceSource(HttpClient http, Uri? baseUri = null) : IM
         }
         using var owned = response;
         Errors.ThrowIfProxyAuth(response);
-        // Hugging Face answers a repository that isn't there (or is private) with 401, not 404.
+        // Hugging Face answers a repository that isn't there (or is private) with 401, not 404. Only the API's own
+        // answer (JSON) means that: a gateway's denial page is reported as not reaching the source.
+        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
+            && response.Content.Headers.ContentType?.MediaType?.Contains("json", StringComparison.OrdinalIgnoreCase) != true)
+        {
+            throw Errors.NotTheApi(url);
+        }
         if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
             throw new DownloadException("Not found. Check the full name, like owner/model-GGUF; private repositories aren't supported.");
@@ -272,19 +278,29 @@ public sealed class KaggleSource(HttpClient http, Uri? baseUri = null) : IModelS
         // "owner/words" looks in one account; a bare word is searched everywhere (an owner's name included).
         var slash = query.IndexOf('/');
         var (owner, words) = slash < 0 ? ((string?)null, query) : (query[..slash], query[(slash + 1)..].Split('/')[0]);
-        var url = new Uri(root, $"list?search={Uri.EscapeDataString(words)}&sortBy=downloadCount&pageSize=50"
-            + (owner is null ? "" : $"&owner={Uri.EscapeDataString(owner)}"));
-        var json = await HuggingFaceSource.GetJsonAsync(http, url, cancellationToken).ConfigureAwait(false);
-        // One hit per GGUF variation: that's what a listing takes.
-        return HuggingFaceSource.Shape(url, () => (json["models"]?.AsArray().OfType<JsonObject>() ?? [])
-            .SelectMany(m => (m["instances"]?.AsArray().OfType<JsonObject>() ?? [])
-                .Where(i => string.Equals(i["framework"]?.GetValue<string>(), "gguf", StringComparison.OrdinalIgnoreCase))
-                .Select(i => new SearchHit(
-                    $"{m["ref"]!.GetValue<string>()}/gguf/{i["slug"]!.GetValue<string>()}",
-                    $"{m["title"]?.GetValue<string>() ?? m["ref"]!.GetValue<string>()} · {i["slug"]!.GetValue<string>()}",
-                    null,
-                    i["totalUncompressedBytes"]?.GetValue<long>())))
-            .ToList());
+        var query0 = $"list?search={Uri.EscapeDataString(words)}&sortBy=downloadCount&pageSize=50"
+            + (owner is null ? "" : $"&owner={Uri.EscapeDataString(owner)}");
+        var hits = new List<SearchHit>();
+        string? token = null;
+        // Most models aren't GGUF: a few pages, so a match past the first 50 is still found.
+        for (var page = 0; page < 4 && hits.Count < 30; page++)
+        {
+            var url = new Uri(root, query0 + (token is null ? "" : $"&pageToken={Uri.EscapeDataString(token)}"));
+            var json = await HuggingFaceSource.GetJsonAsync(http, url, cancellationToken).ConfigureAwait(false);
+            // One hit per GGUF variation: that's what a listing takes.
+            hits.AddRange(HuggingFaceSource.Shape(url, () => (json["models"]?.AsArray().OfType<JsonObject>() ?? [])
+                .SelectMany(m => (m["instances"]?.AsArray().OfType<JsonObject>() ?? [])
+                    .Where(i => string.Equals(i["framework"]?.GetValue<string>(), "gguf", StringComparison.OrdinalIgnoreCase))
+                    .Select(i => new SearchHit(
+                        $"{m["ref"]!.GetValue<string>()}/gguf/{i["slug"]!.GetValue<string>()}",
+                        $"{m["title"]?.GetValue<string>() ?? m["ref"]!.GetValue<string>()} · {i["slug"]!.GetValue<string>()}",
+                        null,
+                        i["totalUncompressedBytes"]?.GetValue<long>())))
+                .ToList()));
+            token = HuggingFaceSource.Shape(url, () => json["nextPageToken"]?.GetValue<string>());
+            if (string.IsNullOrEmpty(token)) break;
+        }
+        return hits;
     }
 }
 

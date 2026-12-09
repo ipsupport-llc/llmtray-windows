@@ -70,6 +70,9 @@ sealed partial class DownloadDialog : ContentDialog
             ResetCustom();
             RenderFeatured();
             RenderReach();
+            // The other source's hits aren't this one's repositories.
+            found.Items.Clear();
+            found.Visibility = Visibility.Collapsed;
             _ = Guard(SearchSoonAsync);
         };
         sources.PointerPressed += (_, _) => userPickedSource = true;
@@ -84,7 +87,7 @@ sealed partial class DownloadDialog : ContentDialog
         };
         found.SelectionChanged += async (_, _) =>
         {
-            if ((found.SelectedItem as ListViewItem)?.Tag is not SearchHit hit) return;
+            if ((found.SelectedItem as ListViewItem)?.Tag is not (DownloadSource from, SearchHit hit) || from != Source) return;
             picked = hit.Repository;
             repository.Text = hit.Repository;
             found.Visibility = Visibility.Collapsed;
@@ -168,7 +171,8 @@ sealed partial class DownloadDialog : ContentDialog
     {
         other.IsExpanded = true;
         repository.Text = words;
-        for (var i = 0; i < 60 && found.Items.Count == 0 && status.Text.Length == 0; i++) await Task.Delay(250);
+        // As long as a request may take (45 s) and the debounce.
+        for (var i = 0; i < 200 && found.Items.Count == 0 && status.Text.Length == 0; i++) await Task.Delay(250);
         // What happened, beside the picture: whether typing searched, and what came back.
         var seen = $"searches={searches} found={found.Items.Count} visible={found.Visibility} status='{status.Text}'";
         if (searches == 0)
@@ -312,14 +316,23 @@ sealed partial class DownloadDialog : ContentDialog
         }
         await Task.Delay(400, closed.Token);
         if (mine != searches) return;
-        var hits = await App.Current.Sources[kind].SearchAsync(query, closed.Token);
+        IReadOnlyList<SearchHit> hits;
+        try
+        {
+            hits = await App.Current.Sources[kind].SearchAsync(query, closed.Token);
+        }
+        catch (Exception) when (mine != searches)
+        {
+            // Typed past, or a listing came after it: its failure is nobody's news.
+            return;
+        }
         if (mine != searches || closed.IsCancellationRequested) return;
         found.Items.Clear();
         foreach (var hit in hits)
         {
             // Not Kaggle's size: it's every file of the variation together, not the one model a listing offers.
             var about = hit.Downloads is long n ? L.F("{0} downloads", n.ToString("N0", System.Globalization.CultureInfo.CurrentCulture)) : "";
-            found.Items.Add(new ListViewItem { Content = about.Length == 0 ? hit.Title : $"{hit.Title}   {about}", Tag = hit });
+            found.Items.Add(new ListViewItem { Content = about.Length == 0 ? hit.Title : $"{hit.Title}   {about}", Tag = (kind, hit) });
         }
         found.Visibility = hits.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         status.Text = hits.Count > 0 ? "" : L.T("No GGUF models found. A full repository name can still be listed.");
@@ -347,7 +360,8 @@ sealed partial class DownloadDialog : ContentDialog
             }
             catch (ArgumentException)
             {
-                // Words, not a name: what they find is shown under the field.
+                // Words, not a name: searched again (the listing dropped a search on its way); its hits replace the hint.
+                _ = Guard(SearchSoonAsync);
                 throw new DownloadException(kind == DownloadSource.Kaggle
                     ? L.T("Pick a model from the list, or type its full name: owner/model/gguf/variation.")
                     : L.T("Pick a repository from the list, or type its full name: owner/model."));
@@ -355,6 +369,11 @@ sealed partial class DownloadDialog : ContentDialog
             var remote = await source.ListAsync(pinned, closed.Token);
             if (mine != generation || closed.IsCancellationRequested) return;
             listing = new Listing(kind, pinned, remote);
+        }
+        catch (Exception) when (mine != generation)
+        {
+            // Another listing or a change came since: this one's failure isn't shown over it.
+            return;
         }
         finally
         {

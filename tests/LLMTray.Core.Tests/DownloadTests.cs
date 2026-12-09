@@ -21,6 +21,7 @@ public sealed class DownloadTests : IAsyncDisposable
     readonly string root = Directory.CreateTempSubdirectory("llmtray-dl-").FullName;
     readonly WebApplication app;
     readonly HttpClient http = new();
+    int missingAsked;
     readonly Uri baseUri;
     bool honourRanges = true;
     int requests;
@@ -62,14 +63,19 @@ public sealed class DownloadTests : IAsyncDisposable
                         ? """[{"id":"own/Qwen-GGUF","downloads":1234},{"id":"own/qwen-small-GGUF"}]""" : "[]");
                     return;
                 case "/kaggle/list":
+                    // Page one has no GGUF; page two does, as a broad query can answer.
                     context.Response.ContentType = "application/json";
-                    await context.Response.WriteAsync(context.Request.Query["owner"] == "own" && context.Request.Query["search"] == "mod"
-                        ? """{"models":[{"ref":"own/mod","title":"Mod","instances":[{"framework":"gguf","slug":"q4","totalUncompressedBytes":42},{"framework":"other","slug":"mlx"}]}]}"""
-                        : """{"models":[]}""");
+                    await context.Response.WriteAsync(context.Request.Query["owner"] != "own" || context.Request.Query["search"] != "mod"
+                        ? """{"models":[]}"""
+                        : context.Request.Query["pageToken"] == "p2"
+                            ? """{"models":[{"ref":"own/mod","title":"Mod","instances":[{"framework":"gguf","slug":"var","totalUncompressedBytes":42},{"framework":"other","slug":"mlx"}]}]}"""
+                            : """{"models":[{"ref":"own/other","title":"Other","instances":[{"framework":"other","slug":"mlx"}]}],"nextPageToken":"p2"}""");
                     return;
                 case "/hf/api/models/owner/missing/revision/main":
                     // What Hugging Face answers for a repository that isn't there.
+                    Interlocked.Increment(ref missingAsked);
                     context.Response.StatusCode = 401;
+                    context.Response.ContentType = "application/json";
                     await context.Response.WriteAsync("""{"error":"Invalid username or password."}""");
                     return;
                 case "/hf/api/models/blocked/repo/tree/main":
@@ -263,12 +269,12 @@ public sealed class DownloadTests : IAsyncDisposable
 
         var kaggle = new KaggleSource(http, new Uri(baseUri, "kaggle/"));
         var found = await kaggle.SearchAsync("own/mod", CancellationToken.None);
-        // Only the GGUF variation, as the handle a listing takes.
+        // Only the GGUF variation (from the second page), as the handle a listing takes.
         var hit = Assert.Single(found);
-        Assert.Equal("own/mod/gguf/q4", hit.Repository);
-        Assert.Equal("Mod · q4", hit.Title);
+        Assert.Equal("own/mod/gguf/var", hit.Repository);
+        Assert.Equal("Mod · var", hit.Title);
         Assert.Equal(42, hit.Size);
-        Assert.Equal("own/mod-q4", kaggle.LocalFolder(hit.Repository));
+        Assert.Equal(["m-Q4.gguf", "mmproj-f16.gguf"], (await kaggle.ListAsync(await kaggle.PinAsync(hit.Repository, CancellationToken.None), CancellationToken.None)).Select(f => f.Name));
     }
 
     [Fact]
@@ -277,6 +283,8 @@ public sealed class DownloadTests : IAsyncDisposable
         var hf = new HuggingFaceSource(http, new Uri(baseUri, "hf/"));
         var e = await Assert.ThrowsAsync<DownloadException>(() => hf.PinAsync("owner/missing", CancellationToken.None));
         Assert.StartsWith("Not found.", e.Message);
+        // The 401 route answered it, not the fixture's default 404.
+        Assert.Equal(1, missingAsked);
     }
 
     [Fact]
