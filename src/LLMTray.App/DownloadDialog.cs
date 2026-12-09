@@ -170,11 +170,13 @@ sealed partial class DownloadDialog : ContentDialog
     internal async Task SearchScreenshotAsync(string words, string path, Func<UIElement, string, Task> save)
     {
         other.IsExpanded = true;
+        // The field on screen first, as when someone types into it.
+        await Task.Delay(800);
         repository.Text = words;
         // As long as a request may take (45 s) and the debounce.
         for (var i = 0; i < 200 && found.Items.Count == 0 && status.Text.Length == 0; i++) await Task.Delay(250);
         // What happened, beside the picture: whether typing searched, and what came back.
-        var seen = $"searches={searches} found={found.Items.Count} visible={found.Visibility} status='{status.Text}'";
+        var seen = $"searches={searches} found={found.Items.Count} visible={found.Visibility} status='{status.Text}' text='{repository.Text}'";
         if (searches == 0)
         {
             // The field's change wasn't raised for text set from code: the search runs as typing would start it.
