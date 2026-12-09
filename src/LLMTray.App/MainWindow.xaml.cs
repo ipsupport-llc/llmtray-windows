@@ -190,7 +190,7 @@ public sealed partial class MainWindow : Window
     static string HostKey(HostState s) => $"{s.Status}|{s.Model?.FullPath}|{s.Backend}|{s.Device}|{s.Note}|{s.RunOn}|{s.Message}";
 
     /// <summary>What the Tools tab shows of the servers (an open log follows its lines).</summary>
-    string ToolsKey() => FoldersKey() + "\n" + ProjectFilesKey() + "\n" + string.Join("\n", App.Current.Mcp.Store.Load().Select(c =>
+    string ToolsKey() => $"{App.Current.Settings.ShowWindows}|{App.Current.Settings.Documents}\n" + FoldersKey() + "\n" + ProjectFilesKey() + "\n" + string.Join("\n", App.Current.Mcp.Store.Load().Select(c =>
     {
         var st = App.Current.Mcp.State(c);
         // Not listed and listed-empty differ; an open log changes with its last line even at its 200-line cap.

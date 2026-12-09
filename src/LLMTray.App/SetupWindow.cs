@@ -594,7 +594,7 @@ sealed class SetupWindow : Window
     void Tools()
     {
         heading.Text = L.T("Tools");
-        body.Children.Add(Line(L.T("All on. They need a model that can call tools. Turn off what you don't want; Settings › Tools has them all."), secondary: true));
+        body.Children.Add(Line(L.T("They need a model that can call tools. A new install has them all on: turn off what you don't want. Later: Settings › Tools, and the web tools in Settings › Profiles."), secondary: true));
         body.Children.Add(Ui.Section(L.T("On this PC")));
         body.Children.Add(Ui.Card(
             Ui.Row(L.T("Let the chat work in folders"), L.T("Only in folders you allow, and nothing changes until you approve the plan."),
@@ -686,17 +686,23 @@ sealed class SetupWindow : Window
     void Finish()
     {
         var app = App.Current;
+        // Only what was switched here: a change made in Settings while this was open stays.
         if (webToolsTouched)
         {
-            // On the Default profile, as Settings would: the local tools stay as they were.
-            var local = app.Profiles.ResolvedFor(null).EnabledTools.Where(t => !Core.Tools.ToolCatalog.UsesNetwork(t));
-            app.Profiles.Update(Core.Profiles.Profile.DefaultId, p => p.Tools.EnabledTools = [.. local.Concat(webTools.Where(Core.Tools.ToolCatalog.UsesNetwork)).Distinct()]);
+            // On the Default profile, as Settings would: the switches flipped here, the rest as they are now.
+            var added = webTools.Except(openedTools).Where(Core.Tools.ToolCatalog.UsesNetwork).ToHashSet();
+            var removed = openedTools.Except(webTools).Where(Core.Tools.ToolCatalog.UsesNetwork).ToHashSet();
+            if (added.Count > 0 || removed.Count > 0)
+            {
+                var now = app.Profiles.ResolvedFor(null).EnabledTools;
+                app.Profiles.Update(Core.Profiles.Profile.DefaultId, p => p.Tools.EnabledTools = [.. now.Where(t => !removed.Contains(t)).Concat(added).Distinct()]);
+            }
         }
-        if (folderTools != app.Settings.FolderTools) app.SetFolderTools(folderTools);
+        if (folderTools != openedFolderTools) app.SetFolderTools(folderTools);
         // As shown: the embedder (635 MB) stays a choice in Settings; files are searched by their words until then.
-        if (projectFiles != app.Settings.ProjectFiles) app.SetProjectFiles(projectFiles, fetchEmbedder: false);
-        if (showWindows != app.Settings.ShowWindows || documents != app.Settings.Documents)
-            app.UpdateSettings(app.Settings with { ShowWindows = showWindows, Documents = documents });
+        if (projectFiles != openedProjectFiles) app.SetProjectFiles(projectFiles, fetchEmbedder: false);
+        app.SetToolSwitches(showWindows != openedShowWindows ? showWindows : app.Settings.ShowWindows,
+            documents != openedDocuments ? documents : app.Settings.Documents);
         if (signIn is bool on) _ = SignInStartup.SetAsync(on);
         if (checkUpdates != app.Settings.CheckForUpdates) app.UpdateSettings(app.Settings with { CheckForUpdates = checkUpdates });
         if (shareUsage != (app.Settings.ShareUsage == true)) app.SetShareUsage(shareUsage);

@@ -10,20 +10,29 @@ public sealed class SetupTests
     const long GB = 1L << 30;
 
     [Fact]
-    public void ANewInstallHasEveryToolOn()
+    public void ANewInstallHasEveryToolOnAndAnUpdateTurnsNothingOn()
     {
-        var fresh = new AppSettings();
+        var fresh = new AppSettings().ForNewInstall();
         Assert.True(fresh.FolderTools && fresh.ProjectFiles && fresh.ShowWindows && fresh.Documents);
-        Assert.Equal(Tools.ToolCatalog.Entries.Select(e => e.Name), Profiles.ProfileStore.NewDefault().Tools.EnabledTools!);
+        Assert.False(new AppSettings() is { FolderTools: true } or { ProjectFiles: true } or { ShowWindows: true } or { Documents: true });
+        // The built-in profile (a Default that names no tools, or can't be read) keeps the local two.
+        Assert.Equal(Tools.ToolCatalog.DefaultEnabled, Profiles.Profile.BuiltIn.Tools.EnabledTools!);
+        Assert.Equal(["get_current_date", "calculate"], Tools.ToolCatalog.DefaultEnabled);
 
-        // An install from before keeps what its settings say: an update turns nothing on.
         var dir = Directory.CreateTempSubdirectory("llmtray-settings-").FullName;
         try
         {
+            // An older settings.json without the keys reads them as off.
             var file = Path.Combine(dir, "settings.json");
-            File.WriteAllText(file, """{ "folderTools": false, "projectFiles": false, "showWindows": false, "documents": false }""");
+            File.WriteAllText(file, """{ "language": "en" }""");
             var old = new SettingsStore(file).Load();
             Assert.False(old.FolderTools || old.ProjectFiles || old.ShowWindows || old.Documents);
+
+            // Default made on a first run has every tool; made later (an install from before profiles), the local two.
+            var made = new Profiles.ProfileStore(Path.Combine(dir, "new")).EnsureDefault(0, newInstall: true);
+            Assert.Equal(Tools.ToolCatalog.Entries.Select(e => e.Name), made.Tools.EnabledTools!);
+            var migrated = new Profiles.ProfileStore(Path.Combine(dir, "old")).EnsureDefault(0);
+            Assert.Equal(Tools.ToolCatalog.DefaultEnabled, migrated.Tools.EnabledTools!);
         }
         finally { Directory.Delete(dir, recursive: true); }
     }
