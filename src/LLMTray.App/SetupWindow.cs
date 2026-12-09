@@ -601,7 +601,7 @@ sealed class SetupWindow : Window
                 Ui.Toggle(folderTools, on => folderTools = on, L.T("Let the chat work in folders"))),
             Ui.Row(L.T("Files in projects"), L.T("Documents added to a project are searched and quoted on this PC."),
                 Ui.Toggle(projectFiles, on => projectFiles = on, L.T("Files in projects"))),
-            Ui.Row(L.T("Show the model a window, the screen or a browser tab"), L.T("One picture, taken when you click."),
+            Ui.Row(L.T("Show the model a window, the screen or a browser tab"), L.T("A picture of a window or the screen, or the current browser tab's text: only when you click."),
                 Ui.Toggle(showWindows, on => showWindows = on, L.T("Show the model a window, the screen or a browser tab"))),
             Ui.Row(L.T("Make documents"), L.T("PDFs with tables, charts and formulas, laid out on this PC."),
                 Ui.Toggle(documents, on => documents = on, L.T("Make documents")))));
@@ -672,11 +672,21 @@ sealed class SetupWindow : Window
         {
             rows.Add(Ui.Row(L.T("Downloads"), L.T("They run one at a time, shown in the window. You can close this window meanwhile."), Ui.Value(job.Title)));
         }
-        var local = new[] { (folderTools, L.T("Folders")), (projectFiles, L.T("Project files")), (showWindows, L.T("Windows and pages")), (documents, L.T("Documents")) }
+        // As Finish will leave them: the switches flipped here, the rest as they are now (Settings may have changed them).
+        var now = App.Current.Settings;
+        var local = new[]
+            {
+                (folderTools != openedFolderTools ? folderTools : now.FolderTools, L.T("Folders")),
+                (projectFiles != openedProjectFiles ? projectFiles : now.ProjectFiles, L.T("Project files")),
+                (showWindows != openedShowWindows ? showWindows : now.ShowWindows, L.T("Windows and pages")),
+                (documents != openedDocuments ? documents : now.Documents, L.T("Documents")),
+            }
             .Where(t => t.Item1).Select(t => t.Item2).ToList();
         rows.Add(Ui.Row(L.T("On this PC"), null, Ui.Value(local.Count == 0 ? L.T("Off") : local.Count == 4 ? L.T("All") : string.Join(", ", local))));
         var web = Core.Tools.ToolCatalog.Entries.Where(e => e.UsesNetwork).ToList();
-        var tools = web.Where(e => webTools.Contains(e.Name)).Select(e => MainWindow.ToolTitle(e.Name, e.Title)).ToList();
+        var enabled = App.Current.Profiles.ResolvedFor(null).EnabledTools.Where(t => !openedTools.Contains(t) || webTools.Contains(t))
+            .Concat(webTools.Except(openedTools)).ToHashSet();
+        var tools = web.Where(e => enabled.Contains(e.Name)).Select(e => MainWindow.ToolTitle(e.Name, e.Title)).ToList();
         rows.Add(Ui.Row(L.T("Web tools"), null, Ui.Value(tools.Count == 0 ? L.T("Off") : tools.Count == web.Count ? L.T("All") : string.Join(", ", tools))));
         rows.Add(Ui.Row(L.T("Start LLMTray when you sign in"), null, Ui.Value(signIn == true ? L.T("On") : L.T("Off"))));
         if (App.Current.Updater.Kind != InstallKind.Store) rows.Add(Ui.Row(L.T("Update channel"), null, Ui.Value(channel == UpdateChannel.Beta ? L.T("Beta") : L.T("Stable"))));

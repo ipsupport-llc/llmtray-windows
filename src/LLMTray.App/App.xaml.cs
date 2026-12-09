@@ -207,8 +207,10 @@ public partial class App : Application
         // No settings yet: a new install (adr/0019: usage statistics on, shown in the wizard and Settings).
         var firstRun = !File.Exists(settingsStore.File);
         Settings = settingsStore.Load();
-        // A new install starts with every tool on (adr/0009); one from before keeps what it had.
-        if (firstRun) UpdateSettings(Settings.ForNewInstall());
+        // A new install starts with every tool on (adr/0009); one from before keeps what it had. Not when an older
+        // package's data came over only in part (its settings still to come) or a Default is already there.
+        var newInstall = firstRun && CarryOverFailed is null && !File.Exists(Path.Combine(DataFolder, "profiles", "default.json"));
+        if (newInstall) UpdateSettings(Settings.ForNewInstall());
         if (Settings.ShareUsage is null)
         {
             // An install from before that never chose: an update never turns it on.
@@ -261,7 +263,13 @@ public partial class App : Application
         ChatLibrary.Prune(Chats.Present());
 
         Profiles = new LLMTray.Core.Profiles.ProfileManager(
-            new LLMTray.Core.Profiles.ProfileStore(Path.Combine(DataFolder, "profiles")), () => Settings.ContextSize, () => firstRun);
+            new LLMTray.Core.Profiles.ProfileStore(Path.Combine(DataFolder, "profiles")), () => Settings.ContextSize, () =>
+            {
+                // Once: a Default made later in this run (the user deleted a broken one) gets the built-in tools.
+                var fresh = newInstall;
+                newInstall = false;
+                return fresh;
+            });
         Profiles.Changed += () => dispatcher.TryEnqueue(() =>
         {
             ProfilesChanged?.Invoke();
