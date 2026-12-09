@@ -169,6 +169,15 @@ sealed partial class DownloadDialog : ContentDialog
         other.IsExpanded = true;
         repository.Text = words;
         for (var i = 0; i < 60 && found.Items.Count == 0 && status.Text.Length == 0; i++) await Task.Delay(250);
+        // What happened, beside the picture: whether typing searched, and what came back.
+        var seen = $"searches={searches} found={found.Items.Count} visible={found.Visibility} status='{status.Text}'";
+        if (searches == 0)
+        {
+            // The field's change wasn't raised for text set from code: the search runs as typing would start it.
+            await Guard(SearchSoonAsync);
+            seen += $" | direct: found={found.Items.Count} status='{status.Text}'";
+        }
+        File.WriteAllText(Path.ChangeExtension(path, ".txt"), seen + Environment.NewLine);
         await Task.Delay(500);
         await save(panel, path);
     }
@@ -308,8 +317,8 @@ sealed partial class DownloadDialog : ContentDialog
         found.Items.Clear();
         foreach (var hit in hits)
         {
-            var about = hit.Size is long size ? MainWindow.FormatSize(size)
-                : hit.Downloads is long n ? L.F("{0} downloads", n.ToString("N0", System.Globalization.CultureInfo.CurrentCulture)) : "";
+            // Not Kaggle's size: it's every file of the variation together, not the one model a listing offers.
+            var about = hit.Downloads is long n ? L.F("{0} downloads", n.ToString("N0", System.Globalization.CultureInfo.CurrentCulture)) : "";
             found.Items.Add(new ListViewItem { Content = about.Length == 0 ? hit.Title : $"{hit.Title}   {about}", Tag = hit });
         }
         found.Visibility = hits.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
