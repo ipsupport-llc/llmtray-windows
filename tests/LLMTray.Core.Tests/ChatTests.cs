@@ -570,7 +570,9 @@ public sealed class ChatClientTests : IAsyncDisposable
         var chat = new ChatClient(http, api, new ChatStore(root));
         var tools = new LLMTray.Core.Tools.ToolBox(LLMTray.Core.Tools.ToolCatalog.MakeTools(), enabled =>
             new LLMTray.Core.Tools.ToolContext(enabled, new LLMTray.Core.Tools.WebFetch(http, "test"), "UTC", null, false));
-        var profile = LLMTray.Core.Profiles.ProfileResolver.Resolve(null, LLMTray.Core.Profiles.ProfileStore.NewDefault());
+        var local = LLMTray.Core.Profiles.ProfileStore.NewDefault();
+        local.Tools.EnabledTools = ["get_current_date", "calculate"];
+        var profile = LLMTray.Core.Profiles.ProfileResolver.Resolve(null, local);
         await chat.SendAsync("what is 6*7?", new ChatOptions(null, Profile: profile, Tools: tools));
         var answer = chat.Messages[^1];
         Assert.Null(answer.Error);
@@ -610,7 +612,9 @@ public sealed class ChatClientTests : IAsyncDisposable
         Assert.Equal("thanks", users[1]);
 
         // Without the page mode: nothing.
-        var plain = LLMTray.Core.Profiles.ProfileResolver.Resolve(null, LLMTray.Core.Profiles.ProfileStore.NewDefault());
+        var noPages = LLMTray.Core.Profiles.ProfileStore.NewDefault();
+        noPages.Tools.EnabledTools = ["get_current_date", "calculate"];
+        var plain = LLMTray.Core.Profiles.ProfileResolver.Resolve(null, noPages);
         var other = new ChatClient(http, api, new ChatStore(root));
         await other.SendAsync("what's at https://example.org/a?", new ChatOptions(null, Profile: plain, Tools: tools));
         var first = bodies.Last(b => b["stream"]!.GetValue<bool>() && b["messages"]!.AsArray().Count(m => m!["role"]!.GetValue<string>() == "user") == 1);

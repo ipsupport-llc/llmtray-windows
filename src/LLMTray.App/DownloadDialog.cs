@@ -15,16 +15,24 @@ sealed partial class DownloadDialog : ContentDialog
     readonly RadioButtons sources = new() { MaxColumns = 2 };
     readonly TextBlock reach = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
     readonly ListView featured = new() { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 300 };
-    readonly TextBox repository = new();
+    readonly TextBox repository = new() { PlaceholderText = L.T("Search by name or owner, or type a full repository name") };
+    /// <summary>What the field's words find (GGUF repositories only); picking one lists its files.</summary>
+    readonly ListView found = new() { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 220, Visibility = Visibility.Collapsed };
     readonly Button list = new() { Content = L.T("List files") };
     readonly ListView files = new() { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 200 };
     readonly CheckBox projector = new() { Content = L.T("Also download the vision projector (mmproj)"), IsChecked = true, Visibility = Visibility.Collapsed };
     readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
+    readonly Expander other;
+    readonly StackPanel panel = new() { Spacing = 10, MinWidth = 560 };
     readonly Dictionary<DownloadSource, bool?> reachable = new() { [DownloadSource.HuggingFace] = null, [DownloadSource.Kaggle] = null };
     /// <summary>Cancelled when the dialog closes: nothing it started touches it afterwards.</summary>
     readonly CancellationTokenSource closed = new();
     /// <summary>Bumped by every listing and every change that makes a listing stale.</summary>
     int generation;
+    /// <summary>Bumped by every keystroke and every listing: a search answering late is dropped.</summary>
+    int searches;
+    /// <summary>The text a pick put in the field: its change (raised later) neither searches nor drops the listing.</summary>
+    string? picked;
     bool userPickedSource;
     Listing? listing;
 
@@ -62,11 +70,31 @@ sealed partial class DownloadDialog : ContentDialog
             ResetCustom();
             RenderFeatured();
             RenderReach();
+            // The other source's hits aren't this one's repositories.
+            found.Items.Clear();
+            found.Visibility = Visibility.Collapsed;
+            _ = Guard(SearchSoonAsync);
         };
         sources.PointerPressed += (_, _) => userPickedSource = true;
         sources.KeyDown += (_, _) => userPickedSource = true;
 
-        repository.TextChanged += (_, _) => ResetCustom();
+        repository.TextChanged += (_, _) =>
+        {
+            if (picked is not null && repository.Text == picked) return;
+            picked = null;
+            ResetCustom();
+            // Hits of the words before aren't picked by mistake while the new ones come.
+            found.Visibility = Visibility.Collapsed;
+            _ = Guard(SearchSoonAsync);
+        };
+        found.SelectionChanged += async (_, _) =>
+        {
+            if ((found.SelectedItem as ListViewItem)?.Tag is not (DownloadSource from, SearchHit hit) || from != Source) return;
+            picked = hit.Repository;
+            repository.Text = hit.Repository;
+            found.Visibility = Visibility.Collapsed;
+            await Guard(ListFilesAsync);
+        };
         list.Click += async (_, _) => await Guard(ListFilesAsync);
         // Enter in the repository's field lists its files, as the button beside it does (it went to Download).
         repository.KeyDown += async (_, e) =>
@@ -84,9 +112,10 @@ sealed partial class DownloadDialog : ContentDialog
 
         var custom = new StackPanel { Spacing = 8 };
         custom.Children.Add(repoRow);
+        custom.Children.Add(found);
         custom.Children.Add(files);
         custom.Children.Add(projector);
-        var other = new Expander
+        other = new Expander
         {
             Header = L.T("Another repository"),
             Content = custom,
@@ -105,7 +134,6 @@ sealed partial class DownloadDialog : ContentDialog
             UpdatePrimary();
         };
 
-        var panel = new StackPanel { Spacing = 10, MinWidth = 560 };
         panel.Children.Add(new TextBlock { Text = L.T("Source") });
         panel.Children.Add(sources);
         panel.Children.Add(reach);
@@ -139,6 +167,17 @@ sealed partial class DownloadDialog : ContentDialog
     }
 
     DownloadSource Source => sources.SelectedIndex == 1 ? DownloadSource.Kaggle : DownloadSource.HuggingFace;
+
+    /// <summary>CI's photograph of a search (Screenshots): Another repository open, an owner's name typed once the field is on screen, what it finds.</summary>
+    internal async Task SearchScreenshotAsync(string words, string path, Func<UIElement, string, Task> save)
+    {
+        other.IsExpanded = true;
+        await Task.Delay(800);
+        repository.Text = words;
+        for (var i = 0; i < 200 && found.Items.Count == 0 && status.Text.Length == 0; i++) await Task.Delay(250);
+        await Task.Delay(500);
+        await save(panel, path);
+    }
 
     /// <summary>
     /// Every async handler goes through here: a failure is shown in the
@@ -256,10 +295,51 @@ sealed partial class DownloadDialog : ContentDialog
         UpdatePrimary();
     }
 
+    /// <summary>The field's words searched a moment after typing stops; two letters at least.</summary>
+    async Task SearchSoonAsync()
+    {
+        var mine = ++searches;
+        var query = repository.Text.Trim();
+        var kind = Source;
+        if (query.Length < 2)
+        {
+            // Nothing to search: neither the hits nor the message of earlier words stay.
+            found.Items.Clear();
+            found.Visibility = Visibility.Collapsed;
+            status.Text = "";
+            return;
+        }
+        await Task.Delay(400, closed.Token);
+        if (mine != searches) return;
+        IReadOnlyList<SearchHit> hits;
+        try
+        {
+            hits = await App.Current.Sources[kind].SearchAsync(query, closed.Token);
+        }
+        catch (Exception) when (mine != searches || repository.Text.Trim() != query)
+        {
+            // Typed past, or a listing came after it: its failure is nobody's news.
+            return;
+        }
+        // The field's change event comes later than the change: the text itself says whether these hits are still for it.
+        if (mine != searches || closed.IsCancellationRequested || repository.Text.Trim() != query) return;
+        found.Items.Clear();
+        foreach (var hit in hits)
+        {
+            // Not Kaggle's size: it's every file of the variation together, not the one model a listing offers.
+            var about = hit.Downloads is long n ? L.F("{0} downloads", n.ToString("N0", System.Globalization.CultureInfo.CurrentCulture)) : "";
+            found.Items.Add(new ListViewItem { Content = about.Length == 0 ? hit.Title : $"{hit.Title}   {about}", Tag = (kind, hit) });
+        }
+        found.Visibility = hits.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        status.Text = hits.Count > 0 ? "" : L.T("No GGUF models found. A full repository name can still be listed.");
+    }
+
     async Task ListFilesAsync()
     {
         var repo = repository.Text.Trim();
         if (repo.Length == 0) return;
+        // A search still on its way doesn't cover the listing.
+        searches++;
         ResetCustom();
         var mine = generation;
         var kind = Source;
@@ -269,10 +349,29 @@ sealed partial class DownloadDialog : ContentDialog
         try
         {
             // Pinned first: the files listed are the files downloaded.
-            var pinned = await source.PinAsync(repo, closed.Token);
+            string pinned;
+            try
+            {
+                pinned = await source.PinAsync(repo, closed.Token);
+                // A name, not words: the hits of earlier words go (unless the field moved on meanwhile).
+                if (mine == generation && repository.Text.Trim() == repo) found.Visibility = Visibility.Collapsed;
+            }
+            catch (ArgumentException)
+            {
+                // Words, not a name: searched again (the listing dropped a search on its way); its hits replace the hint.
+                _ = Guard(SearchSoonAsync);
+                throw new DownloadException(kind == DownloadSource.Kaggle
+                    ? L.T("Pick a model from the list, or type its full name: owner/model/gguf/variation.")
+                    : L.T("Pick a repository from the list, or type its full name: owner/model."));
+            }
             var remote = await source.ListAsync(pinned, closed.Token);
-            if (mine != generation || closed.IsCancellationRequested) return;
+            if (mine != generation || closed.IsCancellationRequested || repository.Text.Trim() != repo) return;
             listing = new Listing(kind, pinned, remote);
+        }
+        catch (Exception) when (mine != generation || repository.Text.Trim() != repo)
+        {
+            // Another listing or a change came since: this one's failure isn't shown over it.
+            return;
         }
         finally
         {

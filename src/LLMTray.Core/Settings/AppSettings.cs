@@ -35,17 +35,23 @@ public sealed record AppSettings
     /// <summary>How much thinking models think in the chat (adr/0011): High is as long as they take.</summary>
     public Chat.ThinkingEffort ThinkingEffort { get; init; } = Chat.ThinkingEffort.High;
 
-    /// <summary>The chat may work in folders the user grants (adr/0016): off until switched on.</summary>
+    /// <summary>The chat may work in folders the user grants (adr/0016): on for a new install (<see cref="ForNewInstall"/>); still no folder until one is granted.</summary>
     public bool FolderTools { get; init; }
 
-    /// <summary>Files in projects, searched by the chat (adr/0021): off until switched on; nothing is read or downloaded before.</summary>
+    /// <summary>Files in projects, searched by the chat (adr/0021): on for a new install; the embedder is downloaded only when asked.</summary>
     public bool ProjectFiles { get; init; }
 
-    /// <summary>The composer may show the model a window or the screen (adr/0022): off until switched on.</summary>
+    /// <summary>The composer may show the model a window or the screen (adr/0022): on for a new install; nothing is taken until a click.</summary>
     public bool ShowWindows { get; init; }
 
-    /// <summary>Documents (adr/0024): the chat may make PDFs with charts (make_document). Off until turned on.</summary>
+    /// <summary>Documents (adr/0024): the chat may make PDFs with charts (make_document). On for a new install.</summary>
     public bool Documents { get; init; }
+
+    /// <summary>
+    /// A first run's settings (adr/0009): every tool on. Only when there was no settings.json: a file from an
+    /// older version that lacks a key reads it as off, so an update turns nothing on.
+    /// </summary>
+    public AppSettings ForNewInstall() => this with { FolderTools = true, ProjectFiles = true, ShowWindows = true, Documents = true };
 
     /// <summary>How much of a model's context a project's pinned files may take together (10–90%).</summary>
     public double PinShare { get; init; } = 0.5;

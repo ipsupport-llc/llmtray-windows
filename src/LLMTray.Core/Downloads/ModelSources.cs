@@ -37,7 +37,16 @@ public interface IModelSource
 
     /// <summary>A quick check that this network reaches the source.</summary>
     Task<bool> IsReachableAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Repositories with GGUF models matching the words, most downloaded first: a name, part of one, or
+    /// <c>owner/words</c>. Each hit's <see cref="SearchHit.Repository"/> is what <see cref="ListAsync"/> takes.
+    /// </summary>
+    Task<IReadOnlyList<SearchHit>> SearchAsync(string query, CancellationToken cancellationToken);
 }
+
+/// <summary>A repository found by a search; <see cref="Size"/> when the source says it.</summary>
+public sealed record SearchHit(string Repository, string Title, long? Downloads, long? Size = null);
 
 public sealed class HuggingFaceSource(HttpClient http, Uri? baseUri = null) : IModelSource
 {
@@ -67,7 +76,7 @@ public sealed class HuggingFaceSource(HttpClient http, Uri? baseUri = null) : IM
         // The tree comes in pages, linked by the Link header's rel="next".
         while (url is not null)
         {
-            var (json, next) = await GetJsonPageAsync(http, url, cancellationToken).ConfigureAwait(false);
+            var (json, next) = await GetJsonPageAsync(http, url, cancellationToken, refusalIsMissing: true).ConfigureAwait(false);
             files.AddRange(Shape(url, () => json.AsArray()
                 .OfType<JsonObject>()
                 .Where(f => f["type"]?.GetValue<string>() == "file")
@@ -84,7 +93,7 @@ public sealed class HuggingFaceSource(HttpClient http, Uri? baseUri = null) : IM
     {
         var (repo, revision) = Parse(repository);
         if (revision.Length == 40 && revision.All(Uri.IsHexDigit)) return $"{repo}@{revision}";
-        var info = await GetJsonAsync(http, new Uri(root, $"api/models/{Escape(repo)}/revision/{Uri.EscapeDataString(revision)}"), cancellationToken)
+        var info = await GetJsonAsync(http, new Uri(root, $"api/models/{Escape(repo)}/revision/{Uri.EscapeDataString(revision)}"), cancellationToken, refusalIsMissing: true)
             .ConfigureAwait(false);
         var sha = Shape(root, () => info["sha"]?.GetValue<string>()) ?? throw new DownloadException("Hugging Face didn't name the repository's current commit");
         return $"{repo}@{sha}";
@@ -117,10 +126,29 @@ public sealed class HuggingFaceSource(HttpClient http, Uri? baseUri = null) : IM
     public Task<bool> IsReachableAsync(CancellationToken cancellationToken) =>
         Reachability.CheckAsync(http, new Uri(root, "api/models?limit=1"), cancellationToken);
 
-    internal static async Task<JsonNode> GetJsonAsync(HttpClient http, Uri url, CancellationToken cancellationToken) =>
-        (await GetJsonPageAsync(http, url, cancellationToken).ConfigureAwait(false)).Json;
+    public async Task<IReadOnlyList<SearchHit>> SearchAsync(string query, CancellationToken cancellationToken)
+    {
+        query = query.Trim();
+        if (query.Length == 0) return [];
+        // Its search matches the whole id, so "owner/part" and a bare owner both find their repositories.
+        var url = new Uri(root, $"api/models?search={Uri.EscapeDataString(query)}&filter=gguf&sort=downloads&direction=-1&limit=30");
+        var json = await GetJsonAsync(http, url, cancellationToken).ConfigureAwait(false);
+        return Shape(url, () => json.AsArray().OfType<JsonObject>()
+            .Select(m => new SearchHit(m["id"]!.GetValue<string>(), m["id"]!.GetValue<string>(), m["downloads"]?.GetValue<long>()))
+            .ToList());
+    }
 
-    internal static async Task<(JsonNode Json, Uri? Next)> GetJsonPageAsync(HttpClient http, Uri url, CancellationToken cancellationToken)
+    /// <summary>How a source names a repository, for "not found" (Hugging Face's form by default).</summary>
+    internal const string HubForm = "owner/model-GGUF", KaggleForm = "owner/model/gguf/variation";
+
+    /// <param name="refusalIsMissing">Hugging Face: a 401/403 from the API is how it answers a repository that isn't there.
+    /// Elsewhere (Kaggle) it's a refusal: a gated model, terms not accepted.</param>
+    internal static async Task<JsonNode> GetJsonAsync(HttpClient http, Uri url, CancellationToken cancellationToken,
+        bool refusalIsMissing = false, string form = HubForm) =>
+        (await GetJsonPageAsync(http, url, cancellationToken, refusalIsMissing, form).ConfigureAwait(false)).Json;
+
+    internal static async Task<(JsonNode Json, Uri? Next)> GetJsonPageAsync(HttpClient http, Uri url, CancellationToken cancellationToken,
+        bool refusalIsMissing = false, string form = HubForm)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(45));
@@ -135,9 +163,20 @@ public sealed class HuggingFaceSource(HttpClient http, Uri? baseUri = null) : IM
         }
         using var owned = response;
         Errors.ThrowIfProxyAuth(response);
-        if (response.StatusCode == HttpStatusCode.NotFound)
+        var refused = response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden;
+        // A gateway's denial page (not the API's JSON) is reported as not reaching the source.
+        if (refused && response.Content.Headers.ContentType?.MediaType?.Contains("json", StringComparison.OrdinalIgnoreCase) != true)
         {
-            throw new DownloadException("Not found. Check the name; private repositories aren't supported.");
+            throw Errors.NotTheApi(url);
+        }
+        // Hugging Face answers a repository that isn't there (or is private) with 401, not 404.
+        if (response.StatusCode == HttpStatusCode.NotFound || (refused && refusalIsMissing))
+        {
+            throw new DownloadException($"Not found. Check the full name, like {form}; private repositories aren't supported.");
+        }
+        if (refused)
+        {
+            throw new DownloadException($"{url.Host} refused it ({(int)response.StatusCode}): the model may need its terms accepted on the website, or be private.");
         }
         response.EnsureSuccessStatusCode();
         Uri? next = null;
@@ -198,7 +237,7 @@ public sealed class KaggleSource(HttpClient http, Uri? baseUri = null) : IModelS
     async Task<string> VersionedAsync(Handle h, CancellationToken cancellationToken)
     {
         if (h.Version is int v) return $"{h.Instance}/{v}";
-        var info = await HuggingFaceSource.GetJsonAsync(http, new Uri(root, $"{h.Instance}/get"), cancellationToken).ConfigureAwait(false);
+        var info = await HuggingFaceSource.GetJsonAsync(http, new Uri(root, $"{h.Instance}/get"), cancellationToken, form: HuggingFaceSource.KaggleForm).ConfigureAwait(false);
         var latest = HuggingFaceSource.Shape(root, () => info["versionNumber"]?.GetValue<int>()) ?? throw new DownloadException("Kaggle didn't say which version is current");
         return $"{h.Instance}/{latest}";
     }
@@ -219,7 +258,7 @@ public sealed class KaggleSource(HttpClient http, Uri? baseUri = null) : IModelS
         do
         {
             var url = new Uri(root, $"{versioned}/files" + (token is null ? "" : $"?page_token={Uri.EscapeDataString(token)}"));
-            var page = await HuggingFaceSource.GetJsonAsync(http, url, cancellationToken).ConfigureAwait(false);
+            var page = await HuggingFaceSource.GetJsonAsync(http, url, cancellationToken, form: HuggingFaceSource.KaggleForm).ConfigureAwait(false);
             files.AddRange(HuggingFaceSource.Shape(url, () => (page["files"]?.AsArray().OfType<JsonObject>() ?? [])
                 .Select(f => new RemoteFile(f["name"]!.GetValue<string>(), f["size"]?.GetValue<long>() ?? 0)).ToList()));
             token = HuggingFaceSource.Shape(url, () => page["nextPageToken"]?.GetValue<string>());
@@ -242,6 +281,51 @@ public sealed class KaggleSource(HttpClient http, Uri? baseUri = null) : IModelS
 
     public Task<bool> IsReachableAsync(CancellationToken cancellationToken) =>
         Reachability.CheckAsync(http, new Uri(root, "romanromenskyi/gemma-4-e2b-it-ipsupport/get"), cancellationToken);
+
+    public async Task<IReadOnlyList<SearchHit>> SearchAsync(string query, CancellationToken cancellationToken)
+    {
+        query = query.Trim().Trim('/');
+        if (query.Length == 0) return [];
+        // "owner/words" looks in one account; a bare word is searched everywhere (an owner's name included).
+        var slash = query.IndexOf('/');
+        var (owner, words) = slash < 0 ? ((string?)null, query) : (query[..slash], query[(slash + 1)..].Split('/')[0]);
+        var query0 = $"list?search={Uri.EscapeDataString(words)}&sortBy=downloadCount&pageSize=50"
+            + (owner is null ? "" : $"&owner={Uri.EscapeDataString(owner)}");
+        var hits = new List<SearchHit>();
+        string? token = null;
+        // Most models aren't GGUF: a few pages, so a match past the first 50 is still found.
+        for (var page = 0; page < 4 && hits.Count < 30; page++)
+        {
+            var url = new Uri(root, query0 + (token is null ? "" : $"&pageToken={Uri.EscapeDataString(token)}"));
+            List<SearchHit> found;
+            try
+            {
+                var json = await HuggingFaceSource.GetJsonAsync(http, url, cancellationToken, form: HuggingFaceSource.KaggleForm).ConfigureAwait(false);
+                // One hit per GGUF variation: that's what a listing takes. "owner/…" keeps to that owner: Kaggle
+                // ignores an owner it doesn't know and answers everyone's.
+                found = HuggingFaceSource.Shape(url, () => (json["models"]?.AsArray().OfType<JsonObject>() ?? [])
+                    .Where(m => owner is null || m["ref"]!.GetValue<string>().StartsWith(owner + "/", StringComparison.OrdinalIgnoreCase))
+                    .SelectMany(m => (m["instances"]?.AsArray().OfType<JsonObject>() ?? [])
+                        .Where(i => string.Equals(i["framework"]?.GetValue<string>(), "gguf", StringComparison.OrdinalIgnoreCase))
+                        .Select(i => new SearchHit(
+                            $"{m["ref"]!.GetValue<string>()}/gguf/{i["slug"]!.GetValue<string>()}",
+                            $"{m["title"]?.GetValue<string>() ?? m["ref"]!.GetValue<string>()} · {i["slug"]!.GetValue<string>()}",
+                            null,
+                            i["totalUncompressedBytes"]?.GetValue<long>())))
+                    .ToList());
+                token = HuggingFaceSource.Shape(url, () => json["nextPageToken"]?.GetValue<string>());
+            }
+            catch (Exception e) when (page > 0 && hits.Count > 0 && e is DownloadException or HttpRequestException)
+            {
+                // A later page failing doesn't take away what the earlier ones found; with none found yet,
+                // "nothing" wouldn't be the answer, so the failure is shown.
+                break;
+            }
+            hits.AddRange(found);
+            if (string.IsNullOrEmpty(token)) break;
+        }
+        return hits;
+    }
 }
 
 static class Reachability
