@@ -76,7 +76,7 @@ public sealed class HuggingFaceSource(HttpClient http, Uri? baseUri = null) : IM
         // The tree comes in pages, linked by the Link header's rel="next".
         while (url is not null)
         {
-            var (json, next) = await GetJsonPageAsync(http, url, cancellationToken).ConfigureAwait(false);
+            var (json, next) = await GetJsonPageAsync(http, url, cancellationToken, refusalIsMissing: true).ConfigureAwait(false);
             files.AddRange(Shape(url, () => json.AsArray()
                 .OfType<JsonObject>()
                 .Where(f => f["type"]?.GetValue<string>() == "file")
@@ -93,7 +93,7 @@ public sealed class HuggingFaceSource(HttpClient http, Uri? baseUri = null) : IM
     {
         var (repo, revision) = Parse(repository);
         if (revision.Length == 40 && revision.All(Uri.IsHexDigit)) return $"{repo}@{revision}";
-        var info = await GetJsonAsync(http, new Uri(root, $"api/models/{Escape(repo)}/revision/{Uri.EscapeDataString(revision)}"), cancellationToken)
+        var info = await GetJsonAsync(http, new Uri(root, $"api/models/{Escape(repo)}/revision/{Uri.EscapeDataString(revision)}"), cancellationToken, refusalIsMissing: true)
             .ConfigureAwait(false);
         var sha = Shape(root, () => info["sha"]?.GetValue<string>()) ?? throw new DownloadException("Hugging Face didn't name the repository's current commit");
         return $"{repo}@{sha}";
@@ -138,10 +138,17 @@ public sealed class HuggingFaceSource(HttpClient http, Uri? baseUri = null) : IM
             .ToList());
     }
 
-    internal static async Task<JsonNode> GetJsonAsync(HttpClient http, Uri url, CancellationToken cancellationToken) =>
-        (await GetJsonPageAsync(http, url, cancellationToken).ConfigureAwait(false)).Json;
+    /// <summary>How a source names a repository, for "not found" (Hugging Face's form by default).</summary>
+    internal const string HubForm = "owner/model-GGUF", KaggleForm = "owner/model/gguf/variation";
 
-    internal static async Task<(JsonNode Json, Uri? Next)> GetJsonPageAsync(HttpClient http, Uri url, CancellationToken cancellationToken)
+    /// <param name="refusalIsMissing">Hugging Face: a 401/403 from the API is how it answers a repository that isn't there.
+    /// Elsewhere (Kaggle) it's a refusal: a gated model, terms not accepted.</param>
+    internal static async Task<JsonNode> GetJsonAsync(HttpClient http, Uri url, CancellationToken cancellationToken,
+        bool refusalIsMissing = false, string form = HubForm) =>
+        (await GetJsonPageAsync(http, url, cancellationToken, refusalIsMissing, form).ConfigureAwait(false)).Json;
+
+    internal static async Task<(JsonNode Json, Uri? Next)> GetJsonPageAsync(HttpClient http, Uri url, CancellationToken cancellationToken,
+        bool refusalIsMissing = false, string form = HubForm)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(45));
@@ -156,16 +163,20 @@ public sealed class HuggingFaceSource(HttpClient http, Uri? baseUri = null) : IM
         }
         using var owned = response;
         Errors.ThrowIfProxyAuth(response);
-        // Hugging Face answers a repository that isn't there (or is private) with 401, not 404. Only the API's own
-        // answer (JSON) means that: a gateway's denial page is reported as not reaching the source.
-        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
-            && response.Content.Headers.ContentType?.MediaType?.Contains("json", StringComparison.OrdinalIgnoreCase) != true)
+        var refused = response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden;
+        // A gateway's denial page (not the API's JSON) is reported as not reaching the source.
+        if (refused && response.Content.Headers.ContentType?.MediaType?.Contains("json", StringComparison.OrdinalIgnoreCase) != true)
         {
             throw Errors.NotTheApi(url);
         }
-        if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        // Hugging Face answers a repository that isn't there (or is private) with 401, not 404.
+        if (response.StatusCode == HttpStatusCode.NotFound || (refused && refusalIsMissing))
         {
-            throw new DownloadException("Not found. Check the full name, like owner/model-GGUF; private repositories aren't supported.");
+            throw new DownloadException($"Not found. Check the full name, like {form}; private repositories aren't supported.");
+        }
+        if (refused)
+        {
+            throw new DownloadException($"{url.Host} refused it ({(int)response.StatusCode}): the model may need its terms accepted on the website, or be private.");
         }
         response.EnsureSuccessStatusCode();
         Uri? next = null;
@@ -226,7 +237,7 @@ public sealed class KaggleSource(HttpClient http, Uri? baseUri = null) : IModelS
     async Task<string> VersionedAsync(Handle h, CancellationToken cancellationToken)
     {
         if (h.Version is int v) return $"{h.Instance}/{v}";
-        var info = await HuggingFaceSource.GetJsonAsync(http, new Uri(root, $"{h.Instance}/get"), cancellationToken).ConfigureAwait(false);
+        var info = await HuggingFaceSource.GetJsonAsync(http, new Uri(root, $"{h.Instance}/get"), cancellationToken, form: HuggingFaceSource.KaggleForm).ConfigureAwait(false);
         var latest = HuggingFaceSource.Shape(root, () => info["versionNumber"]?.GetValue<int>()) ?? throw new DownloadException("Kaggle didn't say which version is current");
         return $"{h.Instance}/{latest}";
     }
@@ -247,7 +258,7 @@ public sealed class KaggleSource(HttpClient http, Uri? baseUri = null) : IModelS
         do
         {
             var url = new Uri(root, $"{versioned}/files" + (token is null ? "" : $"?page_token={Uri.EscapeDataString(token)}"));
-            var page = await HuggingFaceSource.GetJsonAsync(http, url, cancellationToken).ConfigureAwait(false);
+            var page = await HuggingFaceSource.GetJsonAsync(http, url, cancellationToken, form: HuggingFaceSource.KaggleForm).ConfigureAwait(false);
             files.AddRange(HuggingFaceSource.Shape(url, () => (page["files"]?.AsArray().OfType<JsonObject>() ?? [])
                 .Select(f => new RemoteFile(f["name"]!.GetValue<string>(), f["size"]?.GetValue<long>() ?? 0)).ToList()));
             token = HuggingFaceSource.Shape(url, () => page["nextPageToken"]?.GetValue<string>());
@@ -286,9 +297,11 @@ public sealed class KaggleSource(HttpClient http, Uri? baseUri = null) : IModelS
         for (var page = 0; page < 4 && hits.Count < 30; page++)
         {
             var url = new Uri(root, query0 + (token is null ? "" : $"&pageToken={Uri.EscapeDataString(token)}"));
-            var json = await HuggingFaceSource.GetJsonAsync(http, url, cancellationToken).ConfigureAwait(false);
-            // One hit per GGUF variation: that's what a listing takes.
+            var json = await HuggingFaceSource.GetJsonAsync(http, url, cancellationToken, form: HuggingFaceSource.KaggleForm).ConfigureAwait(false);
+            // One hit per GGUF variation: that's what a listing takes. "owner/…" keeps to that owner: Kaggle
+            // ignores an owner it doesn't know and answers everyone's.
             hits.AddRange(HuggingFaceSource.Shape(url, () => (json["models"]?.AsArray().OfType<JsonObject>() ?? [])
+                .Where(m => owner is null || m["ref"]!.GetValue<string>().StartsWith(owner + "/", StringComparison.OrdinalIgnoreCase))
                 .SelectMany(m => (m["instances"]?.AsArray().OfType<JsonObject>() ?? [])
                     .Where(i => string.Equals(i["framework"]?.GetValue<string>(), "gguf", StringComparison.OrdinalIgnoreCase))
                     .Select(i => new SearchHit(

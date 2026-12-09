@@ -62,6 +62,17 @@ public sealed class DownloadTests : IAsyncDisposable
                     await context.Response.WriteAsync(context.Request.Query["filter"] == "gguf" && context.Request.Query["search"] == "own/qw"
                         ? """[{"id":"own/Qwen-GGUF","downloads":1234},{"id":"own/qwen-small-GGUF"}]""" : "[]");
                     return;
+                case "/kaggle/own/gated/gguf/v/get":
+                    // A gated model: Kaggle's own JSON refusal.
+                    context.Response.StatusCode = 403;
+                    context.Response.ContentType = "application/json";
+                    await context.Response.WriteAsync("""{"message":"Permission denied"}""");
+                    return;
+                case "/kaggle/list" when context.Request.Query["owner"] == "ghost":
+                    // An owner Kaggle doesn't know: it answers everyone's.
+                    context.Response.ContentType = "application/json";
+                    await context.Response.WriteAsync("""{"models":[{"ref":"big/mod","title":"Big","instances":[{"framework":"gguf","slug":"q4"}]}]}""");
+                    return;
                 case "/kaggle/list":
                     // Page one has no GGUF; page two does, as a broad query can answer.
                     context.Response.ContentType = "application/json";
@@ -268,6 +279,8 @@ public sealed class DownloadTests : IAsyncDisposable
         Assert.Empty(await hf.SearchAsync("  ", CancellationToken.None));
 
         var kaggle = new KaggleSource(http, new Uri(baseUri, "kaggle/"));
+        // "owner/words" keeps to that owner even when Kaggle answers everyone's.
+        Assert.Empty(await kaggle.SearchAsync("ghost/mod", CancellationToken.None));
         var found = await kaggle.SearchAsync("own/mod", CancellationToken.None);
         // Only the GGUF variation (from the second page), as the handle a listing takes.
         var hit = Assert.Single(found);
@@ -285,6 +298,13 @@ public sealed class DownloadTests : IAsyncDisposable
         Assert.StartsWith("Not found.", e.Message);
         // The 401 route answered it, not the fixture's default 404.
         Assert.Equal(1, missingAsked);
+
+        // Kaggle's 403 is a refusal (a gated model), not a missing one; its missing ones name Kaggle's form.
+        var kaggle = new KaggleSource(http, new Uri(baseUri, "kaggle/"));
+        var gated = await Assert.ThrowsAsync<DownloadException>(() => kaggle.PinAsync("own/gated/gguf/v", CancellationToken.None));
+        Assert.Contains("refused", gated.Message);
+        var missing = await Assert.ThrowsAsync<DownloadException>(() => kaggle.PinAsync("own/none/gguf/v", CancellationToken.None));
+        Assert.Contains("owner/model/gguf/variation", missing.Message);
     }
 
     [Fact]

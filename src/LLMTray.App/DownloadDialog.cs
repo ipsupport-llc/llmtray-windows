@@ -339,7 +339,8 @@ sealed partial class DownloadDialog : ContentDialog
             // Typed past, or a listing came after it: its failure is nobody's news.
             return;
         }
-        if (mine != searches || closed.IsCancellationRequested) return;
+        // The field's change event comes later than the change: the text itself says whether these hits are still for it.
+        if (mine != searches || closed.IsCancellationRequested || repository.Text.Trim() != query) return;
         found.Items.Clear();
         foreach (var hit in hits)
         {
@@ -355,8 +356,9 @@ sealed partial class DownloadDialog : ContentDialog
     {
         var repo = repository.Text.Trim();
         if (repo.Length == 0) return;
-        // A search still on its way doesn't cover the listing.
+        // A search still on its way doesn't cover the listing, and the hits of earlier words go.
         searches++;
+        found.Visibility = Visibility.Collapsed;
         ResetCustom();
         var mine = generation;
         var kind = Source;
@@ -380,7 +382,7 @@ sealed partial class DownloadDialog : ContentDialog
                     : L.T("Pick a repository from the list, or type its full name: owner/model."));
             }
             var remote = await source.ListAsync(pinned, closed.Token);
-            if (mine != generation || closed.IsCancellationRequested) return;
+            if (mine != generation || closed.IsCancellationRequested || repository.Text.Trim() != repo) return;
             listing = new Listing(kind, pinned, remote);
         }
         catch (Exception) when (mine != generation)
