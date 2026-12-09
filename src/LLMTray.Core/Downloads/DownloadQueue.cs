@@ -7,7 +7,8 @@ public sealed record DownloadJob(string Title, IReadOnlyList<DownloadItem> Items
 }
 
 /// <param name="LastFailed">The download that failed or was cancelled last, while its error shows: <see cref="DownloadQueue.Retry"/> starts it again.</param>
-public sealed record DownloadState(DownloadJob? Current, long Received, long? Total, int Queued, string? LastError, string? LastDone, DownloadJob? LastFailed = null)
+/// <param name="Transferred">Bytes the current job read from the network, every part and retry together: only grows while it runs.</param>
+public sealed record DownloadState(DownloadJob? Current, long Received, long? Total, int Queued, string? LastError, string? LastDone, DownloadJob? LastFailed = null, long Transferred = 0)
 {
     public static readonly DownloadState Idle = new(null, 0, null, 0, null, null);
     public bool IsActive => Current is not null;
@@ -24,6 +25,7 @@ public sealed class DownloadQueue(ModelDownloader downloader)
     DownloadJob? current;
     CancellationTokenSource? cancel;
     long received;
+    long transferred;
     long? total;
     string? lastError;
     string? lastDone;
@@ -160,6 +162,7 @@ public sealed class DownloadQueue(ModelDownloader downloader)
                 job = pending.Dequeue();
                 current = job;
                 received = 0;
+                transferred = 0;
                 total = job.TotalSize;
                 cancel = new CancellationTokenSource();
                 token = cancel.Token;
@@ -172,9 +175,16 @@ public sealed class DownloadQueue(ModelDownloader downloader)
                 foreach (var item in job.Items)
                 {
                     var before = done;
+                    // Each attempt counts its network bytes from zero: a smaller count is a new attempt.
+                    long lastFresh = 0;
                     var progress = new SyncProgress(p =>
                     {
-                        lock (sync) received = before + p.Received;
+                        lock (sync)
+                        {
+                            received = before + p.Received;
+                            transferred += p.Fresh >= lastFresh ? p.Fresh - lastFresh : p.Fresh;
+                            lastFresh = p.Fresh;
+                        }
                         Raise();
                     });
                     await WithRetriesAsync(() => downloader.DownloadAsync(item, progress, token), token).ConfigureAwait(false);
@@ -257,7 +267,7 @@ public sealed class DownloadQueue(ModelDownloader downloader)
         }
     }
 
-    DownloadState Snapshot() => new(current, received, total, pending.Count, lastError, lastDone, lastFailed);
+    DownloadState Snapshot() => new(current, received, total, pending.Count, lastError, lastDone, lastFailed, transferred);
 
     void Raise()
     {

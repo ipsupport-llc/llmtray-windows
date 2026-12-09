@@ -15,7 +15,8 @@ namespace LLMTray.Core.Downloads;
 /// </param>
 public sealed record DownloadItem(Uri Url, string Destination, long? Size, string? Sha256, string? Identity = null);
 
-public readonly record struct DownloadProgress(long Received, long? Total);
+/// <param name="Fresh">Bytes read from the network by this attempt (not what was on disk before it): what a speed counts.</param>
+public readonly record struct DownloadProgress(long Received, long? Total, long Fresh = 0);
 
 /// <summary>
 /// Fetches a file to <c>file.part</c> and moves it into place when it's
@@ -140,10 +141,10 @@ public sealed class ModelDownloader(HttpClient http)
             if (DateTime.UtcNow - lastReport > TimeSpan.FromMilliseconds(250))
             {
                 lastReport = DateTime.UtcNow;
-                progress?.Report(new DownloadProgress(received, total));
+                progress?.Report(new DownloadProgress(received, total, received - have));
             }
         }
-        progress?.Report(new DownloadProgress(received, total));
+        progress?.Report(new DownloadProgress(received, total, received - have));
     }
 
     /// <summary>Kaggle sometimes sends a single file zipped: the file is taken out.</summary>

@@ -160,8 +160,17 @@ public sealed class DownloadTests : IAsyncDisposable
         var item = Item();
         Directory.CreateDirectory(Path.GetDirectoryName(item.Destination)!);
         await File.WriteAllBytesAsync(item.Destination + ".part", Payload[..100_000]);
-        await new ModelDownloader(http).DownloadAsync(item, null, CancellationToken.None);
+        var reports = new List<DownloadProgress>();
+        await new ModelDownloader(http).DownloadAsync(item, new Recorder(reports), CancellationToken.None);
         Assert.Equal(Payload, await File.ReadAllBytesAsync(item.Destination));
+        // What was on disk is received but not read from the network: a speed counts only the rest.
+        Assert.Equal(Payload.Length, reports[^1].Received);
+        Assert.Equal(Payload.Length - 100_000, reports[^1].Fresh);
+    }
+
+    sealed class Recorder(List<DownloadProgress> into) : IProgress<DownloadProgress>
+    {
+        public void Report(DownloadProgress value) => into.Add(value);
     }
 
     [Fact]
