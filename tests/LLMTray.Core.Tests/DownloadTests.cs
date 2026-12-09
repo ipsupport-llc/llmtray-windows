@@ -55,6 +55,23 @@ public sealed class DownloadTests : IAsyncDisposable
                     context.Response.ContentType = "application/json";
                     await context.Response.WriteAsync(new JsonObject { ["sha"] = new string('a', 40) }.ToJsonString());
                     return;
+                case "/hf/api/models":
+                    // The search, as Hugging Face answers it; only GGUF repositories are asked for.
+                    context.Response.ContentType = "application/json";
+                    await context.Response.WriteAsync(context.Request.Query["filter"] == "gguf" && context.Request.Query["search"] == "own/qw"
+                        ? """[{"id":"own/Qwen-GGUF","downloads":1234},{"id":"own/qwen-small-GGUF"}]""" : "[]");
+                    return;
+                case "/kaggle/list":
+                    context.Response.ContentType = "application/json";
+                    await context.Response.WriteAsync(context.Request.Query["owner"] == "own" && context.Request.Query["search"] == "mod"
+                        ? """{"models":[{"ref":"own/mod","title":"Mod","instances":[{"framework":"gguf","slug":"q4","totalUncompressedBytes":42},{"framework":"other","slug":"mlx"}]}]}"""
+                        : """{"models":[]}""");
+                    return;
+                case "/hf/api/models/owner/missing/revision/main":
+                    // What Hugging Face answers for a repository that isn't there.
+                    context.Response.StatusCode = 401;
+                    await context.Response.WriteAsync("""{"error":"Invalid username or password."}""");
+                    return;
                 case "/hf/api/models/blocked/repo/tree/main":
                     context.Response.ContentType = "text/html";
                     await context.Response.WriteAsync("<html>Access denied by your organization</html>");
@@ -232,6 +249,34 @@ public sealed class DownloadTests : IAsyncDisposable
         await new ModelDownloader(http).DownloadAsync(item, null, CancellationToken.None);
         Assert.Equal(Payload, await File.ReadAllBytesAsync(item.Destination));
         Assert.Throws<ArgumentException>(() => kaggle.LocalFolder("own/mod"));
+    }
+
+    [Fact]
+    public async Task SearchesFindGgufRepositoriesAListingTakes()
+    {
+        var hf = new HuggingFaceSource(http, new Uri(baseUri, "hf/"));
+        var hits = await hf.SearchAsync(" own/qw ", CancellationToken.None);
+        Assert.Equal(["own/Qwen-GGUF", "own/qwen-small-GGUF"], hits.Select(h => h.Repository));
+        Assert.Equal(1234, hits[0].Downloads);
+        Assert.Null(hits[1].Downloads);
+        Assert.Empty(await hf.SearchAsync("  ", CancellationToken.None));
+
+        var kaggle = new KaggleSource(http, new Uri(baseUri, "kaggle/"));
+        var found = await kaggle.SearchAsync("own/mod", CancellationToken.None);
+        // Only the GGUF variation, as the handle a listing takes.
+        var hit = Assert.Single(found);
+        Assert.Equal("own/mod/gguf/q4", hit.Repository);
+        Assert.Equal("Mod · q4", hit.Title);
+        Assert.Equal(42, hit.Size);
+        Assert.Equal("own/mod-q4", kaggle.LocalFolder(hit.Repository));
+    }
+
+    [Fact]
+    public async Task AMissingRepositoryIsSaidToBeNotFound()
+    {
+        var hf = new HuggingFaceSource(http, new Uri(baseUri, "hf/"));
+        var e = await Assert.ThrowsAsync<DownloadException>(() => hf.PinAsync("owner/missing", CancellationToken.None));
+        Assert.StartsWith("Not found.", e.Message);
     }
 
     [Fact]
