@@ -114,8 +114,8 @@ public static class ToolCatalog
         new("get_sunrise_sunset", "Sunrise & sunset", true, Geocoder.Attribution),
     ];
 
-    /// <summary>On in a new profile: the local ones, nothing leaves the PC.</summary>
-    public static readonly IReadOnlyList<string> DefaultEnabled = ["get_current_date", "calculate"];
+    /// <summary>On in a new install's Default profile: every tool (adr/0009). The wizard shows them, Settings turns them off.</summary>
+    public static readonly IReadOnlyList<string> DefaultEnabled = [.. Entries.Select(e => e.Name)];
 
     public static bool UsesNetwork(string entry) => Entries.FirstOrDefault(e => e.Name == entry)?.UsesNetwork ?? false;
 

@@ -6,8 +6,11 @@ Status: accepted
 
 A project ([0020](0020-projects.md)) gets files, as on the Mac (Mac
 adr/0012): documents copied in once, read and indexed on this PC, and
-reached by the chat model through one tool. Off until **Settings › Tools ›
-Files in projects** is on; nothing is read, embedded or downloaded before.
+reached by the chat model through one tool. **Settings › Tools › Files in
+projects** is on for a new install (adr/0009, 2026-12-08); an install from
+before keeps its choice. Nothing is read before a file is added, and the
+embedder is downloaded only when the switch is turned on in Settings or its
+Download is pressed (the wizard leaves it out).
 
 - **Storage.** `projects/<project id>/files/<doc>.<ext>` (immutable
   copies), `staging/` and `index.sqlite`. The index is SQLite from NuGet

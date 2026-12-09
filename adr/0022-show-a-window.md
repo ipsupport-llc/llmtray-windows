@@ -6,8 +6,9 @@ Status: accepted
 
 As on the Mac (Mac adr/0030), the user can show the local model what they
 see, when they're stuck in an app: **Show a Window or the Screen…** in the
-attach button's menu, off until **Settings › Tools › Windows and pages**
-is on.
+attach button's menu, while **Settings › Tools › Windows and pages** is on:
+on for a new install (adr/0009, 2026-12-08), an install from before keeps
+its choice. Nothing is taken until the user clicks.
 
 - **Windows' own capture picker** (`GraphicsCapturePicker`): it lists
   windows and displays; the user's click in it is the consent. One frame

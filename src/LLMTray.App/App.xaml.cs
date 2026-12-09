@@ -671,11 +671,11 @@ public partial class App : Application
         return tools;
     }
 
-    public void SetProjectFiles(bool on)
+    public void SetProjectFiles(bool on, bool fetchEmbedder = true)
     {
         if (Settings.ProjectFiles != on) UpdateSettings(Settings with { ProjectFiles = on });
         // The embedder is what makes search by meaning; words work without it.
-        if (on && !Embedder.IsInstalled) DownloadEmbedder();
+        if (on && fetchEmbedder && !Embedder.IsInstalled) DownloadEmbedder();
         ProjectFiles.Poke();
         FoldersChanged?.Invoke();
     }

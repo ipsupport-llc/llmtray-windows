@@ -81,7 +81,7 @@ public sealed class ToolTests
     [Fact]
     public async Task TheBoxDeclaresOnlyWhatsOnAndRunsLocalTools()
     {
-        var on = new HashSet<string>(ToolCatalog.DefaultEnabled);
+        var on = new HashSet<string> { "get_current_date", "calculate" };
         var box = Box();
         var defs = box.Definitions(on)!;
         Assert.Equal(2, defs.Count);

@@ -10,6 +10,25 @@ public sealed class SetupTests
     const long GB = 1L << 30;
 
     [Fact]
+    public void ANewInstallHasEveryToolOn()
+    {
+        var fresh = new AppSettings();
+        Assert.True(fresh.FolderTools && fresh.ProjectFiles && fresh.ShowWindows && fresh.Documents);
+        Assert.Equal(Tools.ToolCatalog.Entries.Select(e => e.Name), Profiles.ProfileStore.NewDefault().Tools.EnabledTools!);
+
+        // An install from before keeps what its settings say: an update turns nothing on.
+        var dir = Directory.CreateTempSubdirectory("llmtray-settings-").FullName;
+        try
+        {
+            var file = Path.Combine(dir, "settings.json");
+            File.WriteAllText(file, """{ "folderTools": false, "projectFiles": false, "showWindows": false, "documents": false }""");
+            var old = new SettingsStore(file).Load();
+            Assert.False(old.FolderTools || old.ProjectFiles || old.ShowWindows || old.Documents);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
     public void OpensOnlyOnAFreshInstall()
     {
         Assert.True(SetupWizard.ShouldOpen(new AppSettings()));

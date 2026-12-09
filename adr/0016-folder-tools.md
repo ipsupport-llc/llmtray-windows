@@ -5,8 +5,10 @@ hold unless written otherwise here.
 
 ## Decision
 
-- **Opt-in.** Settings › Tools › Folders, off by default. While it's off,
-  no folder tool is declared.
+- **A switch.** Settings › Tools › Folders, on for a new install (adr/0009,
+  2026-12-08); an install from before keeps its choice. While it's off, no
+  folder tool is declared; while it's on, nothing is reached until a folder
+  is granted.
 - **Two tools**, as on the Mac:
   - `files(path, recursive?, pattern?, only_duplicates?, hash?, cursor?)`
     looks. With no path it lists the folders the chat may access. A

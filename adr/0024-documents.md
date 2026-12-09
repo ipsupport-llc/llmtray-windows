@@ -9,8 +9,9 @@ As on the Mac (Mac adr/0020), the chat model gets one tool,
 letter, notes or an invoice, with tables, charts and formulas. The model
 writes Markdown and chart numbers; the app does the layout.
 
-- **Opt-in.** **Settings › Tools › Documents** is off until turned on;
-  without it the tool is never declared. Nothing is downloaded for it.
+- **A switch.** **Settings › Tools › Documents** is on for a new install
+  (adr/0009, 2026-12-08); an install from before keeps its choice. Without
+  it the tool is never declared. Nothing is downloaded for it.
 - **The same call as the Mac's.** Same fields, limits and answers:
   `title`, `content`, `changes`, `style`, `charts`, `format`. Charts can be
   given as numbers or as a formula, and `changes` replace, remove or add
