@@ -174,7 +174,7 @@ sealed partial class DownloadDialog : ContentDialog
         other.IsExpanded = true;
         await Task.Delay(800);
         repository.Text = words;
-        for (var i = 0; i < 120 && found.Items.Count == 0 && status.Text.Length == 0; i++) await Task.Delay(250);
+        for (var i = 0; i < 200 && found.Items.Count == 0 && status.Text.Length == 0; i++) await Task.Delay(250);
         await Task.Delay(500);
         await save(panel, path);
     }
@@ -303,8 +303,10 @@ sealed partial class DownloadDialog : ContentDialog
         var kind = Source;
         if (query.Length < 2)
         {
+            // Nothing to search: neither the hits nor the message of earlier words stay.
             found.Items.Clear();
             found.Visibility = Visibility.Collapsed;
+            status.Text = "";
             return;
         }
         await Task.Delay(400, closed.Token);
@@ -351,8 +353,8 @@ sealed partial class DownloadDialog : ContentDialog
             try
             {
                 pinned = await source.PinAsync(repo, closed.Token);
-                // A name, not words: the hits of earlier words go.
-                found.Visibility = Visibility.Collapsed;
+                // A name, not words: the hits of earlier words go (unless the field moved on meanwhile).
+                if (mine == generation && repository.Text.Trim() == repo) found.Visibility = Visibility.Collapsed;
             }
             catch (ArgumentException)
             {

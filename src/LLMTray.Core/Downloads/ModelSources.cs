@@ -297,29 +297,31 @@ public sealed class KaggleSource(HttpClient http, Uri? baseUri = null) : IModelS
         for (var page = 0; page < 4 && hits.Count < 30; page++)
         {
             var url = new Uri(root, query0 + (token is null ? "" : $"&pageToken={Uri.EscapeDataString(token)}"));
-            JsonNode json;
+            List<SearchHit> found;
             try
             {
-                json = await HuggingFaceSource.GetJsonAsync(http, url, cancellationToken, form: HuggingFaceSource.KaggleForm).ConfigureAwait(false);
+                var json = await HuggingFaceSource.GetJsonAsync(http, url, cancellationToken, form: HuggingFaceSource.KaggleForm).ConfigureAwait(false);
+                // One hit per GGUF variation: that's what a listing takes. "owner/…" keeps to that owner: Kaggle
+                // ignores an owner it doesn't know and answers everyone's.
+                found = HuggingFaceSource.Shape(url, () => (json["models"]?.AsArray().OfType<JsonObject>() ?? [])
+                    .Where(m => owner is null || m["ref"]!.GetValue<string>().StartsWith(owner + "/", StringComparison.OrdinalIgnoreCase))
+                    .SelectMany(m => (m["instances"]?.AsArray().OfType<JsonObject>() ?? [])
+                        .Where(i => string.Equals(i["framework"]?.GetValue<string>(), "gguf", StringComparison.OrdinalIgnoreCase))
+                        .Select(i => new SearchHit(
+                            $"{m["ref"]!.GetValue<string>()}/gguf/{i["slug"]!.GetValue<string>()}",
+                            $"{m["title"]?.GetValue<string>() ?? m["ref"]!.GetValue<string>()} · {i["slug"]!.GetValue<string>()}",
+                            null,
+                            i["totalUncompressedBytes"]?.GetValue<long>())))
+                    .ToList());
+                token = HuggingFaceSource.Shape(url, () => json["nextPageToken"]?.GetValue<string>());
             }
-            catch (Exception e) when (page > 0 && e is DownloadException or HttpRequestException)
+            catch (Exception e) when (page > 0 && hits.Count > 0 && e is DownloadException or HttpRequestException)
             {
-                // A later page failing doesn't take away what the earlier ones found.
+                // A later page failing doesn't take away what the earlier ones found; with none found yet,
+                // "nothing" wouldn't be the answer, so the failure is shown.
                 break;
             }
-            // One hit per GGUF variation: that's what a listing takes. "owner/…" keeps to that owner: Kaggle
-            // ignores an owner it doesn't know and answers everyone's.
-            hits.AddRange(HuggingFaceSource.Shape(url, () => (json["models"]?.AsArray().OfType<JsonObject>() ?? [])
-                .Where(m => owner is null || m["ref"]!.GetValue<string>().StartsWith(owner + "/", StringComparison.OrdinalIgnoreCase))
-                .SelectMany(m => (m["instances"]?.AsArray().OfType<JsonObject>() ?? [])
-                    .Where(i => string.Equals(i["framework"]?.GetValue<string>(), "gguf", StringComparison.OrdinalIgnoreCase))
-                    .Select(i => new SearchHit(
-                        $"{m["ref"]!.GetValue<string>()}/gguf/{i["slug"]!.GetValue<string>()}",
-                        $"{m["title"]?.GetValue<string>() ?? m["ref"]!.GetValue<string>()} · {i["slug"]!.GetValue<string>()}",
-                        null,
-                        i["totalUncompressedBytes"]?.GetValue<long>())))
-                .ToList()));
-            token = HuggingFaceSource.Shape(url, () => json["nextPageToken"]?.GetValue<string>());
+            hits.AddRange(found);
             if (string.IsNullOrEmpty(token)) break;
         }
         return hits;
