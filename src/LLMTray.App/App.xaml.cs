@@ -207,6 +207,10 @@ public partial class App : Application
         // No settings yet: a new install (adr/0019: usage statistics on, shown in the wizard and Settings).
         var firstRun = !File.Exists(settingsStore.File);
         Settings = settingsStore.Load();
+        // A new install starts with every tool on (adr/0009); one from before keeps what it had. Not when an older
+        // package's data came over only in part (its settings still to come) or a Default is already there.
+        var newInstall = firstRun && CarryOverFailed is null && !File.Exists(Path.Combine(DataFolder, "profiles", "default.json"));
+        if (newInstall) UpdateSettings(Settings.ForNewInstall());
         if (Settings.ShareUsage is null)
         {
             // An install from before that never chose: an update never turns it on.
@@ -259,7 +263,13 @@ public partial class App : Application
         ChatLibrary.Prune(Chats.Present());
 
         Profiles = new LLMTray.Core.Profiles.ProfileManager(
-            new LLMTray.Core.Profiles.ProfileStore(Path.Combine(DataFolder, "profiles")), () => Settings.ContextSize);
+            new LLMTray.Core.Profiles.ProfileStore(Path.Combine(DataFolder, "profiles")), () => Settings.ContextSize, () =>
+            {
+                // Once: a Default made later in this run (the user deleted a broken one) gets the built-in tools.
+                var fresh = newInstall;
+                newInstall = false;
+                return fresh;
+            });
         Profiles.Changed += () => dispatcher.TryEnqueue(() =>
         {
             ProfilesChanged?.Invoke();
@@ -671,12 +681,20 @@ public partial class App : Application
         return tools;
     }
 
-    public void SetProjectFiles(bool on)
+    public void SetProjectFiles(bool on, bool fetchEmbedder = true)
     {
         if (Settings.ProjectFiles != on) UpdateSettings(Settings with { ProjectFiles = on });
         // The embedder is what makes search by meaning; words work without it.
-        if (on && !Embedder.IsInstalled) DownloadEmbedder();
+        if (on && fetchEmbedder && !Embedder.IsInstalled) DownloadEmbedder();
         ProjectFiles.Poke();
+        FoldersChanged?.Invoke();
+    }
+
+    /// <summary>Windows and pages, and documents (Settings › Tools): saved, and an open Tools page follows.</summary>
+    public void SetToolSwitches(bool showWindows, bool documents)
+    {
+        if (Settings.ShowWindows == showWindows && Settings.Documents == documents) return;
+        UpdateSettings(Settings with { ShowWindows = showWindows, Documents = documents });
         FoldersChanged?.Invoke();
     }
 

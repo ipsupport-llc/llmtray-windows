@@ -10,6 +10,7 @@ public sealed class ProfileManager
 {
     readonly ProfileStore store;
     readonly Func<int> migratedContextSize;
+    readonly Func<bool> newInstall;
     readonly object sync = new();
     List<Profile> profiles = [];
     Dictionary<string, string> assignments = new(StringComparer.OrdinalIgnoreCase);
@@ -17,10 +18,12 @@ public sealed class ProfileManager
     bool defaultBroken;
 
     /// <param name="migratedContextSize">The context size from before profiles: Default starts with it.</param>
-    public ProfileManager(ProfileStore store, Func<int> migratedContextSize)
+    /// <param name="newInstall">True on a first run: a Default made then has every tool on (adr/0009).</param>
+    public ProfileManager(ProfileStore store, Func<int> migratedContextSize, Func<bool>? newInstall = null)
     {
         this.store = store;
         this.migratedContextSize = migratedContextSize;
+        this.newInstall = newInstall ?? (() => false);
         Reload();
     }
 
@@ -47,7 +50,7 @@ public sealed class ProfileManager
         var broken = false;
         try
         {
-            store.EnsureDefault(migratedContextSize());
+            store.EnsureDefault(migratedContextSize(), newInstall());
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {

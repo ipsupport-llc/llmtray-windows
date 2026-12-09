@@ -29,7 +29,13 @@ model needs to tell apart (one tool, several modes):
 
 Each mode is its own switch in the profile (`tools.enabledTools`, the
 Mac's names and file format); only the switched-on modes are declared,
-each with only its own fields. Default has the two local ones on. With
+each with only its own fields. A new install's Default has every mode on
+(2026-12-08, the maintainer: the tools are what a local model is missing;
+the wizard shows them and Settings turns them off). Only a first run
+(no settings.json yet) gets that: a Default written before keeps its own
+list, and the built-in profile, used when Default names no tools or can't
+be read, keeps the two local ones, so an update turns nothing on. The four
+switches in Settings › Tools follow the same rule. With
 tools declared, the profile's tool-use rule (`tools.toolUsePolicy`) joins
 the system prompt; the rule's text is the Mac's, without the parts about
 tools this app doesn't have yet.

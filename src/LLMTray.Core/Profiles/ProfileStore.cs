@@ -162,7 +162,8 @@ public sealed class ProfileStore(string directory)
     /// default.json that doesn't read throws: a broken hand edit is never
     /// replaced.
     /// </summary>
-    public Profile EnsureDefault(int migratedContextSize)
+    /// <param name="newInstall">A first run: Default gets every tool on (adr/0009); otherwise the built-in local two.</param>
+    public Profile EnsureDefault(int migratedContextSize, bool newInstall = false)
     {
         var file = FileOf(Profile.DefaultId);
         if (File.Exists(file))
@@ -173,6 +174,7 @@ public sealed class ProfileStore(string directory)
         }
         var made = NewDefault();
         if (migratedContextSize > 0) made.Launch.ContextSize = migratedContextSize;
+        if (newInstall) made.Tools.EnabledTools = [.. Tools.ToolCatalog.NewInstall];
         Save(made);
         return made;
     }
