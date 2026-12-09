@@ -194,8 +194,17 @@ public sealed class DownloadTests : IAsyncDisposable
         var item = Item();
         Directory.CreateDirectory(Path.GetDirectoryName(item.Destination)!);
         await File.WriteAllBytesAsync(item.Destination + ".part", Payload[..100_000]);
-        await new ModelDownloader(http).DownloadAsync(item, null, CancellationToken.None);
+        var reports = new List<DownloadProgress>();
+        await new ModelDownloader(http).DownloadAsync(item, new Recorder(reports), CancellationToken.None);
         Assert.Equal(Payload, await File.ReadAllBytesAsync(item.Destination));
+        // What was on disk is received but not read from the network: a speed counts only the rest.
+        Assert.Equal(Payload.Length, reports[^1].Received);
+        Assert.Equal(Payload.Length - 100_000, reports[^1].Fresh);
+    }
+
+    sealed class Recorder(List<DownloadProgress> into) : IProgress<DownloadProgress>
+    {
+        public void Report(DownloadProgress value) => into.Add(value);
     }
 
     [Fact]
@@ -359,6 +368,24 @@ public sealed class DownloadTests : IAsyncDisposable
         while (queue.State.IsActive && DateTime.UtcNow < deadline) await Task.Delay(20);
         Assert.Equal("m", queue.State.LastDone);
         Assert.Null(queue.State.LastError);
+    }
+
+    [Fact]
+    public async Task TheQueueCountsOnlyNetworkBytesAsTransferred()
+    {
+        var item = Item();
+        Directory.CreateDirectory(Path.GetDirectoryName(item.Destination)!);
+        await File.WriteAllBytesAsync(item.Destination + ".part", Payload[..100_000]);
+        var queue = new DownloadQueue(new ModelDownloader(http));
+        long most = 0, received = 0;
+        queue.Changed += st => { if (st.IsActive) { most = Math.Max(most, st.Transferred); received = Math.Max(received, st.Received); } };
+        var done = new TaskCompletionSource<DownloadJob>();
+        queue.Completed += j => done.TrySetResult(j);
+        queue.Enqueue(new DownloadJob("m", [item]));
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        // The resumed file's first 100 000 bytes were on disk: received, not transferred.
+        Assert.Equal(Payload.Length, received);
+        Assert.Equal(Payload.Length - 100_000, most);
     }
 
     [Fact]

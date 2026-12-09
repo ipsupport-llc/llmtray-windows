@@ -7,7 +7,9 @@ public sealed record DownloadJob(string Title, IReadOnlyList<DownloadItem> Items
 }
 
 /// <param name="LastFailed">The download that failed or was cancelled last, while its error shows: <see cref="DownloadQueue.Retry"/> starts it again.</param>
-public sealed record DownloadState(DownloadJob? Current, long Received, long? Total, int Queued, string? LastError, string? LastDone, DownloadJob? LastFailed = null)
+/// <param name="Transferred">Bytes the current job read from the network, every part and retry together: only grows while it runs.</param>
+/// <param name="Sized">The file coming now has a known size (not a zip Kaggle sends): Received and Total are in the same bytes.</param>
+public sealed record DownloadState(DownloadJob? Current, long Received, long? Total, int Queued, string? LastError, string? LastDone, DownloadJob? LastFailed = null, long Transferred = 0, bool Sized = true)
 {
     public static readonly DownloadState Idle = new(null, 0, null, 0, null, null);
     public bool IsActive => Current is not null;
@@ -24,6 +26,8 @@ public sealed class DownloadQueue(ModelDownloader downloader)
     DownloadJob? current;
     CancellationTokenSource? cancel;
     long received;
+    long transferred;
+    bool sized = true;
     long? total;
     string? lastError;
     string? lastDone;
@@ -160,6 +164,8 @@ public sealed class DownloadQueue(ModelDownloader downloader)
                 job = pending.Dequeue();
                 current = job;
                 received = 0;
+                transferred = 0;
+                sized = true;
                 total = job.TotalSize;
                 cancel = new CancellationTokenSource();
                 token = cancel.Token;
@@ -172,12 +178,24 @@ public sealed class DownloadQueue(ModelDownloader downloader)
                 foreach (var item in job.Items)
                 {
                     var before = done;
-                    var progress = new SyncProgress(p =>
+                    // Each attempt gets its own reporter: its network bytes count from zero.
+                    SyncProgress Attempt()
                     {
-                        lock (sync) received = before + p.Received;
-                        Raise();
-                    });
-                    await WithRetriesAsync(() => downloader.DownloadAsync(item, progress, token), token).ConfigureAwait(false);
+                        long lastFresh = 0;
+                        return new SyncProgress(p =>
+                        {
+                            lock (sync)
+                            {
+                                received = before + p.Received;
+                                transferred += Math.Max(0, p.Fresh - lastFresh);
+                                lastFresh = p.Fresh;
+                                // A zipped file's size isn't known while it comes: no time left is told from it.
+                                sized = p.Total is not null;
+                            }
+                            Raise();
+                        });
+                    }
+                    await WithRetriesAsync(() => downloader.DownloadAsync(item, Attempt(), token), token).ConfigureAwait(false);
                     done += item.Size ?? new FileInfo(item.Destination).Length;
                 }
                 ok = true;
@@ -257,7 +275,7 @@ public sealed class DownloadQueue(ModelDownloader downloader)
         }
     }
 
-    DownloadState Snapshot() => new(current, received, total, pending.Count, lastError, lastDone, lastFailed);
+    DownloadState Snapshot() => new(current, received, total, pending.Count, lastError, lastDone, lastFailed, transferred, sized);
 
     void Raise()
     {

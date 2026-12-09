@@ -15,7 +15,8 @@ namespace LLMTray.Core.Downloads;
 /// </param>
 public sealed record DownloadItem(Uri Url, string Destination, long? Size, string? Sha256, string? Identity = null);
 
-public readonly record struct DownloadProgress(long Received, long? Total);
+/// <param name="Fresh">Bytes read from the network by this attempt (not what was on disk before it): what a speed counts.</param>
+public readonly record struct DownloadProgress(long Received, long? Total, long Fresh = 0);
 
 /// <summary>
 /// Fetches a file to <c>file.part</c> and moves it into place when it's
@@ -122,28 +123,35 @@ public sealed class ModelDownloader(HttpClient http)
         var received = have;
         var lastReport = DateTime.MinValue;
         using var stall = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        while (true)
+        try
         {
-            stall.CancelAfter(StallTimeout);
-            int read;
-            try
+            while (true)
             {
-                read = await stream.ReadAsync(buffer, stall.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                throw new DownloadException($"{Path.GetFileName(part)[..^5]}: no data for {StallTimeout.TotalSeconds:0} s. Download it again to resume.");
-            }
-            if (read == 0) break;
-            await file.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-            received += read;
-            if (DateTime.UtcNow - lastReport > TimeSpan.FromMilliseconds(250))
-            {
-                lastReport = DateTime.UtcNow;
-                progress?.Report(new DownloadProgress(received, total));
+                stall.CancelAfter(StallTimeout);
+                int read;
+                try
+                {
+                    read = await stream.ReadAsync(buffer, stall.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    throw new DownloadException($"{Path.GetFileName(part)[..^5]}: no data for {StallTimeout.TotalSeconds:0} s. Download it again to resume.");
+                }
+                if (read == 0) break;
+                await file.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                received += read;
+                if (DateTime.UtcNow - lastReport > TimeSpan.FromMilliseconds(250))
+                {
+                    lastReport = DateTime.UtcNow;
+                    progress?.Report(new DownloadProgress(received, total, received - have));
+                }
             }
         }
-        progress?.Report(new DownloadProgress(received, total));
+        finally
+        {
+            // Also when the connection breaks: what was written counts, and a retry resumes after it.
+            progress?.Report(new DownloadProgress(received, total, received - have));
+        }
     }
 
     /// <summary>Kaggle sometimes sends a single file zipped: the file is taken out.</summary>

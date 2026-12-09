@@ -194,13 +194,40 @@ sealed class Notices
         }
     }
 
+    /// <summary>The running download's speed, for the time it still needs.</summary>
+    readonly DownloadRate rate = new();
+    /// <summary>Samples the speed every second while a download runs: a stall shows as it falls, not frozen at the last report.</summary>
+    Microsoft.UI.Dispatching.DispatcherQueueTimer? ticks;
+
+    /// <summary>"2 h 5 min left", "12 min left": whole minutes, rounded up.</summary>
+    static string TimeLeft(TimeSpan left)
+    {
+        var minutes = (int)Math.Ceiling(left.TotalMinutes);
+        if (minutes <= 1) return L.T("About a minute left");
+        return minutes >= 60 ? L.F("{0} h {1} min left", minutes / 60, minutes % 60) : L.F("{0} min left", minutes);
+    }
+
     void RenderDownload(DownloadState d)
     {
+        rate.Add(d.Current, d.Transferred);
+        if (d.Current is not null && ticks is null)
+        {
+            ticks = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
+            ticks.Interval = TimeSpan.FromSeconds(1);
+            ticks.Tick += (_, _) => RenderDownload(App.Current.Downloads.State);
+            // Off the screen (Settings closed): no ticks; the next download report starts them again.
+            Panel.Unloaded += (_, _) => ticks.Stop();
+        }
+        if (d.Current is not null) { if (ticks?.IsRunning == false) ticks.Start(); }
+        else ticks?.Stop();
         if (d.Current is { } job)
         {
             var line = d.Total is long t && t > 0
                 ? L.F("Downloading {0}: {1} of {2}", job.Title, Ui.Size(d.Received), Ui.Size(t))
                 : L.F("Downloading {0}: {1}", job.Title, Ui.Size(d.Received));
+            // Under 1 KB/s it would read 0 KB/s: a stall shows by the time left going away.
+            if (rate.BytesPerSecond is double speed && speed >= 1024) line += " · " + L.F("{0}/s", Ui.Size((long)speed));
+            if (d.Sized && rate.Left(d.Received, d.Total) is { } left) line += " · " + TimeLeft(left);
             if (d.Queued > 0) line += " · " + L.F("Queued: {0}", d.Queued);
             downloadText.Text = line;
             downloadProgress.IsIndeterminate = d.Total is null;
