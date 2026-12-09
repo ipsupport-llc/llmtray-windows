@@ -48,8 +48,10 @@ CI smoke test walks every step on a fresh install and photographs it.
 
 ## Differences from the Mac
 
-No image, music, Creator mode, project files or telemetry steps: those
-features aren't here yet (adr/0001). The port and local-network choices
-aren't offered because the proxy's port is fixed and loopback-only. The
+No image, music or Creator mode steps: those features aren't here
+(adr/0001). Project files are a switch in the Tools step and usage
+statistics one in Staying up to date, not steps of their own. The port
+and local-network choices aren't offered because the proxy's port is
+fixed and loopback-only. The
 wizard doesn't resume a half-finished run: it's short, and closing it is
 done.
