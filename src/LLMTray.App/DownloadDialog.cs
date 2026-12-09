@@ -83,6 +83,8 @@ sealed partial class DownloadDialog : ContentDialog
             if (picked is not null && repository.Text == picked) return;
             picked = null;
             ResetCustom();
+            // Hits of the words before aren't picked by mistake while the new ones come.
+            found.Visibility = Visibility.Collapsed;
             _ = Guard(SearchSoonAsync);
         };
         found.SelectionChanged += async (_, _) =>
@@ -166,35 +168,13 @@ sealed partial class DownloadDialog : ContentDialog
 
     DownloadSource Source => sources.SelectedIndex == 1 ? DownloadSource.Kaggle : DownloadSource.HuggingFace;
 
-    /// <summary>CI's photograph of a search (Screenshots): Another repository open, an owner's name typed, what it finds.</summary>
+    /// <summary>CI's photograph of a search (Screenshots): Another repository open, an owner's name typed once the field is on screen, what it finds.</summary>
     internal async Task SearchScreenshotAsync(string words, string path, Func<UIElement, string, Task> save)
     {
         other.IsExpanded = true;
-        // The field on screen first, as when someone types into it.
         await Task.Delay(800);
         repository.Text = words;
-        // As long as a request may take (45 s) and the debounce.
-        for (var i = 0; i < 200 && found.Items.Count == 0 && status.Text.Length == 0; i++) await Task.Delay(250);
-        // What happened, beside the picture: whether typing searched, and what came back.
-        var seen = $"searches={searches} found={found.Items.Count} visible={found.Visibility} status='{status.Text}' text='{repository.Text}'";
-        if (searches == 0)
-        {
-            // The field's change wasn't raised for text set from code: the search runs as typing would start it.
-            await Guard(SearchSoonAsync);
-            seen += $" | direct: found={found.Items.Count} status='{status.Text}'";
-        }
-        // The search itself, timed, outside the field's path.
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        try
-        {
-            var hits = await App.Current.Sources[Source].SearchAsync(words, closed.Token);
-            seen += $" | call: {hits.Count} hits in {watch.ElapsedMilliseconds} ms";
-        }
-        catch (Exception e)
-        {
-            seen += $" | call: {e.GetType().Name} after {watch.ElapsedMilliseconds} ms: {e.Message}";
-        }
-        File.WriteAllText(Path.ChangeExtension(path, ".txt"), seen + Environment.NewLine);
+        for (var i = 0; i < 120 && found.Items.Count == 0 && status.Text.Length == 0; i++) await Task.Delay(250);
         await Task.Delay(500);
         await save(panel, path);
     }
@@ -334,7 +314,7 @@ sealed partial class DownloadDialog : ContentDialog
         {
             hits = await App.Current.Sources[kind].SearchAsync(query, closed.Token);
         }
-        catch (Exception) when (mine != searches)
+        catch (Exception) when (mine != searches || repository.Text.Trim() != query)
         {
             // Typed past, or a listing came after it: its failure is nobody's news.
             return;
@@ -356,9 +336,8 @@ sealed partial class DownloadDialog : ContentDialog
     {
         var repo = repository.Text.Trim();
         if (repo.Length == 0) return;
-        // A search still on its way doesn't cover the listing, and the hits of earlier words go.
+        // A search still on its way doesn't cover the listing.
         searches++;
-        found.Visibility = Visibility.Collapsed;
         ResetCustom();
         var mine = generation;
         var kind = Source;
@@ -372,6 +351,8 @@ sealed partial class DownloadDialog : ContentDialog
             try
             {
                 pinned = await source.PinAsync(repo, closed.Token);
+                // A name, not words: the hits of earlier words go.
+                found.Visibility = Visibility.Collapsed;
             }
             catch (ArgumentException)
             {
@@ -385,7 +366,7 @@ sealed partial class DownloadDialog : ContentDialog
             if (mine != generation || closed.IsCancellationRequested || repository.Text.Trim() != repo) return;
             listing = new Listing(kind, pinned, remote);
         }
-        catch (Exception) when (mine != generation)
+        catch (Exception) when (mine != generation || repository.Text.Trim() != repo)
         {
             // Another listing or a change came since: this one's failure isn't shown over it.
             return;

@@ -297,7 +297,16 @@ public sealed class KaggleSource(HttpClient http, Uri? baseUri = null) : IModelS
         for (var page = 0; page < 4 && hits.Count < 30; page++)
         {
             var url = new Uri(root, query0 + (token is null ? "" : $"&pageToken={Uri.EscapeDataString(token)}"));
-            var json = await HuggingFaceSource.GetJsonAsync(http, url, cancellationToken, form: HuggingFaceSource.KaggleForm).ConfigureAwait(false);
+            JsonNode json;
+            try
+            {
+                json = await HuggingFaceSource.GetJsonAsync(http, url, cancellationToken, form: HuggingFaceSource.KaggleForm).ConfigureAwait(false);
+            }
+            catch (Exception e) when (page > 0 && e is DownloadException or HttpRequestException)
+            {
+                // A later page failing doesn't take away what the earlier ones found.
+                break;
+            }
             // One hit per GGUF variation: that's what a listing takes. "owner/…" keeps to that owner: Kaggle
             // ignores an owner it doesn't know and answers everyone's.
             hits.AddRange(HuggingFaceSource.Shape(url, () => (json["models"]?.AsArray().OfType<JsonObject>() ?? [])
