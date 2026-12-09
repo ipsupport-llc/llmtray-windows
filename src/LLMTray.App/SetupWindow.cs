@@ -35,7 +35,9 @@ sealed class SetupWindow : Window
 
     // What the user chose, applied on Finish (the chat model at once, as on the Mac).
     readonly HashSet<string> webTools = [];
-    bool webToolsTouched;
+    /// <summary>The tool switches flipped here (web tools by name; "folders", "projectFiles", "windows", "documents"):
+    /// only these are applied on Finish, so a change made in Settings meanwhile stays.</summary>
+    readonly HashSet<string> touched = [];
     /// <summary>The tools on this PC (adr/0016, 0021, 0022, 0024): on for a new install, shown as they are.</summary>
     bool folderTools = App.Current.Settings.FolderTools, projectFiles = App.Current.Settings.ProjectFiles,
         showWindows = App.Current.Settings.ShowWindows, documents = App.Current.Settings.Documents;
@@ -148,11 +150,11 @@ sealed class SetupWindow : Window
             case Step.Tools:
                 webTools.Clear();
                 webTools.UnionWith(openedTools);
-                webToolsTouched = false;
                 folderTools = openedFolderTools;
                 projectFiles = openedProjectFiles;
                 showWindows = openedShowWindows;
                 documents = openedDocuments;
+                touched.Clear();
                 break;
             case Step.Updates:
                 signIn = openedSignIn;
@@ -598,13 +600,13 @@ sealed class SetupWindow : Window
         body.Children.Add(Ui.Section(L.T("On this PC")));
         body.Children.Add(Ui.Card(
             Ui.Row(L.T("Let the chat work in folders"), L.T("Only in folders you allow, and nothing changes until you approve the plan."),
-                Ui.Toggle(folderTools, on => folderTools = on, L.T("Let the chat work in folders"))),
+                Ui.Toggle(folderTools, on => { folderTools = on; touched.Add("folders"); }, L.T("Let the chat work in folders"))),
             Ui.Row(L.T("Files in projects"), L.T("Documents added to a project are searched and quoted on this PC."),
-                Ui.Toggle(projectFiles, on => projectFiles = on, L.T("Files in projects"))),
+                Ui.Toggle(projectFiles, on => { projectFiles = on; touched.Add("projectFiles"); }, L.T("Files in projects"))),
             Ui.Row(L.T("Show the model a window, the screen or a browser tab"), L.T("A picture of a window or the screen, or the current browser tab's text: only when you click."),
-                Ui.Toggle(showWindows, on => showWindows = on, L.T("Show the model a window, the screen or a browser tab"))),
+                Ui.Toggle(showWindows, on => { showWindows = on; touched.Add("windows"); }, L.T("Show the model a window, the screen or a browser tab"))),
             Ui.Row(L.T("Make documents"), L.T("PDFs with tables, charts and formulas, laid out on this PC."),
-                Ui.Toggle(documents, on => documents = on, L.T("Make documents")))));
+                Ui.Toggle(documents, on => { documents = on; touched.Add("documents"); }, L.T("Make documents")))));
         body.Children.Add(Ui.Section(L.T("Web tools")));
         body.Children.Add(Line(L.T("Web search, news, Wikipedia, weather and more. The model's queries go to those services."), secondary: true));
         var rows = new List<UIElement>();
@@ -613,7 +615,7 @@ sealed class SetupWindow : Window
             var name = tool.Name;
             var toggle = Ui.Toggle(webTools.Contains(name), on =>
             {
-                webToolsTouched = true;
+                touched.Add(name);
                 if (on) webTools.Add(name);
                 else webTools.Remove(name);
             }, tool.Title);
@@ -676,16 +678,15 @@ sealed class SetupWindow : Window
         var now = App.Current.Settings;
         var local = new[]
             {
-                (folderTools != openedFolderTools ? folderTools : now.FolderTools, L.T("Folders")),
-                (projectFiles != openedProjectFiles ? projectFiles : now.ProjectFiles, L.T("Project files")),
-                (showWindows != openedShowWindows ? showWindows : now.ShowWindows, L.T("Windows and pages")),
-                (documents != openedDocuments ? documents : now.Documents, L.T("Documents")),
+                (touched.Contains("folders") ? folderTools : now.FolderTools, L.T("Folders")),
+                (touched.Contains("projectFiles") ? projectFiles : now.ProjectFiles, L.T("Project files")),
+                (touched.Contains("windows") ? showWindows : now.ShowWindows, L.T("Windows and pages")),
+                (touched.Contains("documents") ? documents : now.Documents, L.T("Documents")),
             }
             .Where(t => t.Item1).Select(t => t.Item2).ToList();
         rows.Add(Ui.Row(L.T("On this PC"), null, Ui.Value(local.Count == 0 ? L.T("Off") : local.Count == 4 ? L.T("All") : string.Join(", ", local))));
         var web = Core.Tools.ToolCatalog.Entries.Where(e => e.UsesNetwork).ToList();
-        var enabled = App.Current.Profiles.ResolvedFor(null).EnabledTools.Where(t => !openedTools.Contains(t) || webTools.Contains(t))
-            .Concat(webTools.Except(openedTools)).ToHashSet();
+        var enabled = WebToolsAfterFinish().ToHashSet();
         var tools = web.Where(e => enabled.Contains(e.Name)).Select(e => MainWindow.ToolTitle(e.Name, e.Title)).ToList();
         rows.Add(Ui.Row(L.T("Web tools"), null, Ui.Value(tools.Count == 0 ? L.T("Off") : tools.Count == web.Count ? L.T("All") : string.Join(", ", tools))));
         rows.Add(Ui.Row(L.T("Start LLMTray when you sign in"), null, Ui.Value(signIn == true ? L.T("On") : L.T("Off"))));
@@ -697,22 +698,17 @@ sealed class SetupWindow : Window
     {
         var app = App.Current;
         // Only what was switched here: a change made in Settings while this was open stays.
-        if (webToolsTouched)
+        if (touched.Any(Core.Tools.ToolCatalog.UsesNetwork))
         {
-            // On the Default profile, as Settings would: the switches flipped here, the rest as they are now.
-            var added = webTools.Except(openedTools).Where(Core.Tools.ToolCatalog.UsesNetwork).ToHashSet();
-            var removed = openedTools.Except(webTools).Where(Core.Tools.ToolCatalog.UsesNetwork).ToHashSet();
-            if (added.Count > 0 || removed.Count > 0)
-            {
-                var now = app.Profiles.ResolvedFor(null).EnabledTools;
-                app.Profiles.Update(Core.Profiles.Profile.DefaultId, p => p.Tools.EnabledTools = [.. now.Where(t => !removed.Contains(t)).Concat(added).Distinct()]);
-            }
+            // On the Default profile, as Settings would.
+            var after = WebToolsAfterFinish().ToList();
+            app.Profiles.Update(Core.Profiles.Profile.DefaultId, p => p.Tools.EnabledTools = after);
         }
-        if (folderTools != openedFolderTools) app.SetFolderTools(folderTools);
+        if (touched.Contains("folders")) app.SetFolderTools(folderTools);
         // As shown: the embedder (635 MB) stays a choice in Settings; files are searched by their words until then.
-        if (projectFiles != openedProjectFiles) app.SetProjectFiles(projectFiles, fetchEmbedder: false);
-        app.SetToolSwitches(showWindows != openedShowWindows ? showWindows : app.Settings.ShowWindows,
-            documents != openedDocuments ? documents : app.Settings.Documents);
+        if (touched.Contains("projectFiles")) app.SetProjectFiles(projectFiles, fetchEmbedder: false);
+        app.SetToolSwitches(touched.Contains("windows") ? showWindows : app.Settings.ShowWindows,
+            touched.Contains("documents") ? documents : app.Settings.Documents);
         if (signIn is bool on) _ = SignInStartup.SetAsync(on);
         if (checkUpdates != app.Settings.CheckForUpdates) app.UpdateSettings(app.Settings with { CheckForUpdates = checkUpdates });
         if (shareUsage != (app.Settings.ShareUsage == true)) app.SetShareUsage(shareUsage);
@@ -720,6 +716,14 @@ sealed class SetupWindow : Window
         Close(applyChoices: true);
         // Really closed, not hidden: nothing of it stays behind.
         base.Close();
+    }
+
+    /// <summary>Default's tools as Finish leaves them: the web switches flipped here over the list as it is now.</summary>
+    IEnumerable<string> WebToolsAfterFinish()
+    {
+        var now = App.Current.Profiles.ResolvedFor(null).EnabledTools;
+        var flipped = touched.Where(Core.Tools.ToolCatalog.UsesNetwork).ToHashSet();
+        return now.Where(t => !flipped.Contains(t)).Concat(flipped.Where(webTools.Contains)).Distinct();
     }
 
     void Close(bool applyChoices)
