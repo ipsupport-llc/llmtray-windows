@@ -66,15 +66,14 @@ static class ModelQuestion
 
     static TextBlock Line(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap };
 
-    /// <summary>The template's own words, marked as such: read-only, in a fixed font.</summary>
-    static TextBox Quote(string text) => new()
+    /// <summary>The template's own words, marked as such. No text box: the question's focus belongs on its default button.</summary>
+    static Border Quote(string text) => new()
     {
-        Text = text,
-        IsReadOnly = true,
-        TextWrapping = TextWrapping.Wrap,
-        AcceptsReturn = true,
-        FontFamily = Ui.Mono,
-        FontSize = 12,
-        MaxHeight = 160,
+        Padding = new Thickness(10, 8, 10, 8),
+        CornerRadius = new CornerRadius(4),
+        BorderThickness = new Thickness(1),
+        BorderBrush = Ui.Stroke,
+        Background = Ui.CardBackground,
+        Child = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontFamily = Ui.Mono, FontSize = 12, IsTextSelectionEnabled = true },
     };
 }
