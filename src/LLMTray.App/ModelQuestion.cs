@@ -45,7 +45,7 @@ static class ModelQuestion
             {
                 body.Children.Add(Line(L.T("Its chat template, the text put around every message, is too long or isn't written as one. What it adds to your messages is unknown.")));
             }
-            body.Children.Add(Ui.Caption(L.T("If you load it, don't run commands it gives you. You won't be asked about this template again.")));
+            if (r.CanAllow) body.Children.Add(Ui.Caption(L.T("If you load it, don't run commands it gives you. You won't be asked about this template again.")));
         }
         return new ContentDialog
         {

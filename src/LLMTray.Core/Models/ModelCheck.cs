@@ -20,7 +20,7 @@ public sealed record ModelRefusal(ModelEntry Model, string Message, string? Hidd
 /// </summary>
 public sealed class ModelCheck(Func<string, bool> isAllowed)
 {
-    sealed record Seen(long HiddenBytes, IReadOnlyList<TemplateFinding> Findings, string? TemplateHash);
+    sealed record Seen(long HiddenBytes, IReadOnlyList<TemplateFinding> Findings, string? TemplateHash, bool TooLong);
 
     readonly Dictionary<(string Path, DateTime Written, long Length), Seen> seen = [];
 
@@ -29,9 +29,11 @@ public sealed class ModelCheck(Func<string, bool> isAllowed)
         var weights = ModelCatalog.WeightsOf(model.FullPath);
         foreach (var file in weights.Append(model.ProjectorPath).Append(options.Draft).OfType<string>())
         {
-            if (Look(file) is { HiddenBytes: > 0 } odd)
+            var name = Path.GetFileName(file);
+            if (Look(file) is not { } odd) continue;
+            if (odd.TooLong) return new(model, $"{model.Name} wasn't loaded: the header of {name} is too long to check.", null, 0, [new(TemplateFindingKind.Unreadable, "", [])], null);
+            if (odd.HiddenBytes > 0)
             {
-                var name = Path.GetFileName(file);
                 return new(model, $"{model.Name} wasn't loaded: {name} has {odd.HiddenBytes:N0} bytes of data beside the model's weights that nothing in it uses. Malware has been hidden this way.",
                     name, odd.HiddenBytes, [], null);
             }
@@ -67,7 +69,7 @@ public sealed class ModelCheck(Func<string, bool> isAllowed)
         var findings = templates.SelectMany(t => TemplateCheck.Check(t.Value)).Distinct().ToList();
         var hash = templates.Count == 0 ? null
             : Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Concat(templates.Select(t => $"{t.Key}\0{t.Value.Length}\0{t.Value}")))));
-        var now = new Seen(layout.HiddenBytes, findings, hash);
+        var now = new Seen(layout.HiddenBytes, findings, hash, layout.TooLong);
         lock (seen) seen[key] = now;
         return now;
     }

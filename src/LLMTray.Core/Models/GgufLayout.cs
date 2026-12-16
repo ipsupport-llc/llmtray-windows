@@ -8,8 +8,15 @@ namespace LLMTray.Core.Models;
 /// </summary>
 /// <param name="Templates">Every chat template by its key: llama.cpp takes <c>tokenizer.chat_template.tool_use</c> when tools are sent.</param>
 /// <param name="HiddenBytes">Bytes after the weights, or in a large gap before them, when they aren't all zero; 0 otherwise.</param>
-public sealed record GgufLayout(IReadOnlyDictionary<string, string> Templates, long HiddenBytes)
+/// <param name="TooLong">The header is far longer than any real model's: it wasn't read to its end.</param>
+public sealed record GgufLayout(IReadOnlyDictionary<string, string> Templates, long HiddenBytes, bool TooLong = false)
 {
+    /// <summary>Strings and entries in a header: the largest vocabularies have a few hundred thousand. Past this, reading would only keep the app busy.</summary>
+    const ulong MaxItems = 20_000_000;
+    const ulong MaxString = 64 << 20;
+
+    sealed class TooLongException : Exception;
+
     const string TemplateKey = "tokenizer.chat_template";
 
     /// <summary>A gap this small is ordinary alignment; a program doesn't fit in it.</summary>
@@ -36,6 +43,10 @@ public sealed record GgufLayout(IReadOnlyDictionary<string, string> Templates, l
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16);
             return Read(stream);
         }
+        catch (TooLongException)
+        {
+            return new(new Dictionary<string, string>(), 0, TooLong: true);
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or OverflowException or ArgumentException)
         {
             return null;
@@ -49,6 +60,7 @@ public sealed record GgufLayout(IReadOnlyDictionary<string, string> Templates, l
         if (reader.ReadUInt32() < 2) throw new InvalidDataException("GGUF version 1");
         var tensors = reader.ReadUInt64();
         var count = reader.ReadUInt64();
+        if (tensors > MaxItems || count > MaxItems) throw new TooLongException();
         var templates = new Dictionary<string, string>(StringComparer.Ordinal);
         ulong alignment = 32;
         for (ulong i = 0; i < count; i++)
@@ -75,8 +87,9 @@ public sealed record GgufLayout(IReadOnlyDictionary<string, string> Templates, l
             if (Types.TryGetValue(type, out var block)) end = Math.Max(end, checked(offset + elements / block.Elements * block.Bytes));
             else known = false;
         }
-        if (tensors == 0 || !known) return new(templates, 0);
+        if (!known) return new(templates, 0);
 
+        // No tensors (the first file of some split models): all that follows the header is padding.
         var header = stream.Position;
         var data = checked((long)(((ulong)header + alignment - 1) / alignment * alignment));
         long hidden = 0;
@@ -103,7 +116,9 @@ public sealed record GgufLayout(IReadOnlyDictionary<string, string> Templates, l
 
     static string Text(BinaryReader reader)
     {
-        var bytes = reader.ReadBytes(checked((int)Within(reader, reader.ReadUInt64())));
+        var length = Within(reader, reader.ReadUInt64());
+        if ((ulong)length > MaxString) throw new TooLongException();
+        var bytes = reader.ReadBytes((int)length);
         return Encoding.UTF8.GetString(bytes);
     }
 
@@ -113,18 +128,21 @@ public sealed record GgufLayout(IReadOnlyDictionary<string, string> Templates, l
         return length <= (ulong)left ? (long)length : throw new InvalidDataException("longer than the file");
     }
 
-    static void Skip(BinaryReader reader, uint type, int depth = 0)
+    static void Skip(BinaryReader reader, uint type)
     {
         if (type == 8)
         {
             reader.BaseStream.Seek(Within(reader, reader.ReadUInt64()), SeekOrigin.Current);
         }
-        else if (type == 9 && depth < 4)
+        else if (type == 9)
         {
             var of = reader.ReadUInt32();
             var count = reader.ReadUInt64();
             if (Width(of) is ulong width) reader.BaseStream.Seek(Within(reader, checked(count * width)), SeekOrigin.Current);
-            else for (ulong i = 0; i < count; i++) Skip(reader, of, depth + 1);
+            // Arrays of arrays: llama.cpp doesn't load them.
+            else if (of != 8) throw new InvalidDataException("unknown value type");
+            else if (count > MaxItems) throw new TooLongException();
+            else for (ulong i = 0; i < count; i++) Skip(reader, of);
         }
         else
         {
