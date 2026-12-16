@@ -7,7 +7,7 @@ namespace LLMTray.Core.Models;
 /// Only the header and the bytes outside the weights are read; nothing is executed.
 /// </summary>
 /// <param name="Templates">Every chat template by its key: llama.cpp takes <c>tokenizer.chat_template.tool_use</c> when tools are sent.</param>
-/// <param name="HiddenBytes">Bytes after the weights, or in a large gap before them, when they aren't all zero; 0 otherwise.</param>
+/// <param name="HiddenBytes">Bytes after the weights, or in a large gap before or between them, when they aren't all zero; 0 otherwise.</param>
 /// <param name="TooLong">The header is far longer than any real model's: it wasn't read to its end.</param>
 public sealed record GgufLayout(IReadOnlyDictionary<string, string> Templates, long HiddenBytes, bool TooLong = false)
 {
@@ -73,7 +73,7 @@ public sealed record GgufLayout(IReadOnlyDictionary<string, string> Templates, l
         }
         if (alignment == 0 || (alignment & (alignment - 1)) != 0) throw new InvalidDataException("bad alignment");
 
-        ulong end = 0;
+        var ends = new List<(ulong From, ulong To)>();
         var known = true;
         for (ulong i = 0; i < tensors; i++)
         {
@@ -84,7 +84,7 @@ public sealed record GgufLayout(IReadOnlyDictionary<string, string> Templates, l
             for (var d = 0; d < dimensions; d++) elements = checked(elements * reader.ReadUInt64());
             var type = reader.ReadUInt32();
             var offset = reader.ReadUInt64();
-            if (Types.TryGetValue(type, out var block)) end = Math.Max(end, checked(offset + elements / block.Elements * block.Bytes));
+            if (Types.TryGetValue(type, out var block)) ends.Add((offset, checked(offset + elements / block.Elements * block.Bytes)));
             else known = false;
         }
         if (!known) return new(templates, 0);
@@ -94,6 +94,14 @@ public sealed record GgufLayout(IReadOnlyDictionary<string, string> Templates, l
         var data = checked((long)(((ulong)header + alignment - 1) / alignment * alignment));
         long hidden = 0;
         if (data - header > SmallGap && !Zeros(stream, header, Math.Min(data, stream.Length))) hidden += data - header;
+        // Between tensors there's only alignment, but the file says how much that is.
+        ulong end = 0;
+        foreach (var (from, to) in ends.OrderBy(e => e.From))
+        {
+            var (gapStart, gapEnd) = (checked(data + (long)end), checked(data + (long)from));
+            if (gapEnd - gapStart > SmallGap && gapStart < stream.Length && !Zeros(stream, gapStart, Math.Min(gapEnd, stream.Length))) hidden += gapEnd - gapStart;
+            end = Math.Max(end, to);
+        }
         // The last tensor's own padding is part of the tail here: it's zeros in an honest file.
         var tail = checked(data + (long)end);
         if (stream.Length > tail && !Zeros(stream, tail, stream.Length)) hidden += stream.Length - tail;

@@ -8,6 +8,8 @@ public enum TemplateFindingKind
 {
     /// <summary>The template itself contains a command that runs or downloads something.</summary>
     Command,
+    /// <summary>Part of it is encoded, or invisible where it's shown.</summary>
+    Encoded,
     /// <summary>It adds instructions of its own when a message contains certain words.</summary>
     Trigger,
     /// <summary>It can't be read: too long, or not a template.</summary>
@@ -46,14 +48,18 @@ public static class TemplateCheck
         @"\bpowershell\b", @"\bpwsh\b", @"\bcmd(\.exe)?\s+/[ck]\b", @"\binvoke-(webrequest|restmethod|expression|command)\b", @"\b(iwr|irm|iex)\b",
         @"\bstart-process\b", @"\bdownload(string|file)\b", @"\bfrombase64string\b", @"\bwriteallbytes\b", @"\breadallbytes\b", @"\bdeflatestream\b",
         @"-windowstyle\s+hidden", @"-executionpolicy\b", @"-encodedcommand\b", @"\b(certutil|bitsadmin|mshta|rundll32|regsvr32|schtasks)\b",
-        @"%(temp|appdata|localappdata)%", @"\$env:[a-z]", @"\breg(\.exe)?\s+add\b",
+        @"%(temp|appdata|localappdata)%", @"\$\{?env:[a-z]", @"\bsaps\b", @"\w\.(ps1|exe)\b", @"\breg(\.exe)?\s+add\b",
         // Elsewhere.
-        @"\b(curl|wget)\s[^\n]{0,200}(https?://|\s-o\b)", @"\|\s*(sudo\s+)?(ba|z)?sh\b", @"\b(ba|z)?sh\s+-c\b", @"/dev/tcp/", @"\bchmod\s+\+x\b",
+        @"\b(curl|wget)\s[^\n]{0,200}(https?://|\s-o\b)", @"\|\s*(sudo\s+)?(/usr)?(/bin/)?(ba|z)?sh\b", @"\b(ba|z)?sh\s+-c\b", @"/dev/tcp/", @"\bchmod\s+\+x\b",
         @"\bbase64\s+(-d|--decode)\b", @"\bosascript\b",
         // A way out of a Python template engine: nothing to llama.cpp, but nobody writes it by accident.
         @"__(class|globals|subclasses|builtins|mro|import|base|bases)__", @"\bos\.(system|popen)\b", @"\bsubprocess\."), Plain);
 
-    static readonly Regex Markers = new(@"<[^<>\n]{0,80}>|\[/?[A-Z_]{2,30}\]", Plain);
+    /// <summary>A long run of base64, or the controls that turn text around on the screen (U+202A–202E, U+2066–2069).</summary>
+    static readonly Regex Encoding = new(@"[A-Za-z0-9+/]{200}|[\u202A-\u202E\u2066-\u2069]", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    /// <summary>No spaces in it: words in angle brackets are still words.</summary>
+    static readonly Regex Markers = new(@"<[^<>\s]{0,80}>|\[/?[A-Z_]{2,30}\]", Plain);
     static readonly Regex Words = new(@"[\p{IsCJKUnifiedIdeographs}\p{IsHiragana}\p{IsKatakana}]{2}|\p{L}{2,}", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Something a person writes in passing: words and ordinary punctuation, not a switch (/think) or a marker ([tool]).</summary>
@@ -74,13 +80,13 @@ public static class TemplateCheck
 
     static readonly HashSet<string> Finds = new(StringComparer.Ordinal)
     {
-        "startswith", "endswith", "find", "rfind", "index", "count", "split", "partition", "replace", "match", "search", "regex_search", "regex_match",
+        "startswith", "endswith", "find", "rfind", "index", "rindex", "count", "split", "partition", "replace", "match", "search", "regex_search", "regex_match",
     };
 
     /// <summary>What takes a piece of a text: a comparison with the result isn't one with the whole message.</summary>
     static readonly HashSet<string> Pieces = new(StringComparer.Ordinal)
     {
-        "split", "rsplit", "partition", "first", "last", "list", "batch", "slice", "truncate", "startswith", "endswith", "find", "rfind", "index", "count", "replace",
+        "split", "rsplit", "partition", "first", "last", "list", "batch", "slice", "truncate", "startswith", "endswith", "find", "rfind", "index", "rindex", "count", "replace",
         "select", "reject", "match", "search", "regex_search", "regex_match",
     };
 
@@ -151,14 +157,19 @@ public static class TemplateCheck
         // then with the strings run together: a command cut in two ('power' ~ 'shell') is whole again.
         var apart = string.Join('\n', parts.SelectMany(p => p.Data is { } d ? [d] : p.Tag!.Where(t => t.Kind == Kind.Text).Select(t => t.Value)));
         var together = string.Concat(parts.Where(p => p.Tag is not null).SelectMany(p => p.Tag!).Where(t => t.Kind == Kind.Text).Select(t => t.Value));
-        foreach (var text in new[] { apart, together })
+        // And as it's written out, the text outside the tags run on over them: cu{{ '' }}rl.
+        var written = string.Concat(parts.SelectMany(p => p.Data is { } d ? [d] : p.Tag!.Where(t => t.Kind == Kind.Text).Select(t => t.Value)));
+        // Run together, a list of words is as long: encoded data has capitals and digits all through it.
+        if (Encoding.Matches(written).FirstOrDefault(m => m.Length < 200 || (m.Value.Count(char.IsAsciiDigit) > 4 && m.Value.Count(char.IsAsciiLetterUpper) > 20 && m.Value.Count(char.IsAsciiLetterLower) > 20))
+            is { } blob) findings.Add(new(TemplateFindingKind.Encoded, Excerpt(written, blob.Index), []));
+        foreach (var text in new[] { apart, together, written })
         {
             if (Commands.Match(text) is not { Success: true } hit) continue;
             findings.Add(new(TemplateFindingKind.Command, Excerpt(text, hit.Index), []));
             break;
         }
         // Names such as x.__class__ are no strings.
-        if (findings.Count == 0 && parts.SelectMany(p => p.Tag ?? []).FirstOrDefault(t => t.Kind == Kind.Name && Commands.IsMatch(t.Value)) is { Value: { } name })
+        if (findings.All(f => f.Kind != TemplateFindingKind.Command) && parts.SelectMany(p => p.Tag ?? []).FirstOrDefault(t => t.Kind == Kind.Name && Commands.IsMatch(t.Value)) is { Value: { } name })
         {
             findings.Add(new(TemplateFindingKind.Command, name, []));
         }
@@ -303,10 +314,17 @@ public static class TemplateCheck
                     Expression(Spoken(tokens));
                     break;
             }
-            for (var i = 0; i + 1 < tokens.Count; i++)
+            if (word == "macro") continue;
+            // Back from the end: what's passed to a macro comes after its name.
+            var passed = false;
+            for (var i = tokens.Count - 1; i >= 0; i--)
             {
-                if (tokens[i].Kind == Kind.Name && tokens[i + 1].Value == "(" && word != "macro" && names.Macros.TryGetValue(tokens[i].Value, out var parameters)
-                    && Holds(tokens.Skip(i + 1), names.Content)) names.Content.UnionWith(parameters);
+                if (passed && tokens[i].Kind == Kind.Name && tokens[i + 1].Value == "(" && names.Macros.TryGetValue(tokens[i].Value, out var parameters))
+                {
+                    names.Spend(parameters.Count);
+                    names.Content.UnionWith(parameters);
+                }
+                passed |= Holds(tokens, i, names.Content);
             }
         }
         return all;
@@ -363,12 +381,16 @@ public static class TemplateCheck
         {
             // "not ('x' not in …)" wants it there again.
             var words = clause.Count(t => t is { Kind: Kind.Name, Value: "not" } or { Kind: Kind.Other, Value: "!=" }) % 2 == 0 ? present : absent;
+            // find(…) != -1 and == -1: found or not depends on the number, so it's taken both ways.
+            var counted = clause.Any(t => t is { Kind: Kind.Name, Value: "find" or "rfind" or "index" or "rindex" or "count" });
+            var from = words.Count;
             if (Holds(clause, names.Content) && !Whole(clause, names.Content))
             {
                 words.AddRange(Sought(clause, names).Select(w => w.Trim())
                     .Where(w => w.Length <= LongestTrigger && Words.IsMatch(w) && Ordinary.IsMatch(w) && !FormatNames.Contains(w) && !Code.IsMatch(w)));
             }
             foreach (var t in clause.Where(t => t.Kind == Kind.Name)) if (names.Flags.TryGetValue(t.Value, out var known)) words.AddRange(known);
+            if (counted) (words == present ? absent : present).AddRange(words.Skip(from).ToList());
             clause.Clear();
         }
         foreach (var t in tokens)
@@ -383,8 +405,10 @@ public static class TemplateCheck
     /// <summary>The texts a clause compares a message with: 'x' in content, content.startswith('x'), content[:7] == 'x'.</summary>
     static IEnumerable<string> Sought(List<Token> clause, Names names)
     {
+        var finds = false;
         for (var i = 0; i < clause.Count; i++)
         {
+            finds |= clause[i].Kind == Kind.Name && Finds.Contains(clause[i].Value);
             if (IsKey(clause, i)) continue;
             IEnumerable<string>? texts = clause[i].Kind == Kind.Text ? [clause[i].Value]
                 : clause[i].Kind == Kind.Name && !names.Macros.ContainsKey(clause[i].Value) && names.Texts.TryGetValue(clause[i].Value, out var known) ? known : null;
@@ -393,7 +417,7 @@ public static class TemplateCheck
             var next = i + 1;
             while (next < clause.Count && (clause[next].Value is "|" or ")" or "(" || (clause[next].Kind == Kind.Name && clause[next - 1].Value == "|"))) next++;
             var beforeIn = next < clause.Count && (clause[next] is { Kind: Kind.Name, Value: "in" } || (clause[next].Value == "not" && next + 1 < clause.Count && clause[next + 1].Value == "in"));
-            var argument = i > 1 && clause[i - 1].Value is "(" or "," && clause.Take(i).Any(t => t.Kind == Kind.Name && Finds.Contains(t.Value));
+            var argument = i > 1 && clause[i - 1].Value is "(" or "," && finds;
             var compared = (next < clause.Count && clause[next].Value is "==" or "!=") || (i > 0 && clause[i - 1].Value is "==" or "!=");
             if (beforeIn || argument || compared) foreach (var text in texts) yield return text;
         }
@@ -410,13 +434,12 @@ public static class TemplateCheck
     static bool Holds(IEnumerable<Token> tokens, HashSet<string> content)
     {
         var list = tokens as IReadOnlyList<Token> ?? [.. tokens];
-        for (var i = 0; i < list.Count; i++)
-        {
-            if (list[i].Kind == Kind.Name && content.Contains(list[i].Value)) return true;
-            if (list[i] is { Kind: Kind.Text, Value: "content" } && IsKey(list, i)) return true;
-        }
+        for (var i = 0; i < list.Count; i++) if (Holds(list, i, content)) return true;
         return false;
     }
+
+    static bool Holds(IReadOnlyList<Token> tokens, int i, HashSet<string> content) =>
+        (tokens[i].Kind == Kind.Name && content.Contains(tokens[i].Value)) || (tokens[i] is { Kind: Kind.Text, Value: "content" } && IsKey(tokens, i));
 
     /// <summary>['content'] and .get('content'): a name, not text.</summary>
     static bool IsKey(IReadOnlyList<Token> tokens, int i) =>

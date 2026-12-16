@@ -46,6 +46,7 @@ public sealed class ModelCheck(Func<string, bool> isAllowed)
 
     static string Why(IReadOnlyList<TemplateFinding> findings) =>
         findings.Any(f => f.Kind == TemplateFindingKind.Command) ? "contains a command"
+        : findings.Any(f => f.Kind == TemplateFindingKind.Encoded) ? "has encoded or invisible text in it"
         : findings.Any(f => f.Kind == TemplateFindingKind.Trigger) ? "adds hidden instructions to some messages"
         : "couldn't be checked";
 

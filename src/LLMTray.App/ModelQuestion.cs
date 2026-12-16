@@ -10,6 +10,7 @@ static class ModelQuestion
     public static string Title(ModelRefusal r) =>
         r.HiddenFile is not null ? L.T("This model file has hidden data")
         : Has(r, TemplateFindingKind.Command) ? L.T("This model may try to run commands on your PC")
+        : Has(r, TemplateFindingKind.Encoded) ? L.T("This model hides part of its chat template")
         : Has(r, TemplateFindingKind.Trigger) ? L.T("This model adds hidden instructions to your messages")
         : L.T("This model's chat template couldn't be checked");
 
@@ -34,6 +35,11 @@ static class ModelQuestion
             {
                 body.Children.Add(Line(L.T("Its chat template, the text put around every message, contains a command. Ordinary models have none. It can make the model ask you, or an app connected to LLMTray, to run it.")));
                 body.Children.Add(Quote(command.Excerpt));
+            }
+            if (r.Findings.FirstOrDefault(f => f.Kind == TemplateFindingKind.Encoded) is { } encoded)
+            {
+                body.Children.Add(Line(L.T("Its chat template, the text put around every message, has encoded or invisible text in it. Ordinary models have none.")));
+                body.Children.Add(Quote(encoded.Excerpt));
             }
             if (r.Findings.FirstOrDefault(f => f.Kind == TemplateFindingKind.Trigger) is { } trigger)
             {
