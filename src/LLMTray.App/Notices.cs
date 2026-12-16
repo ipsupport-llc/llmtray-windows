@@ -19,6 +19,8 @@ sealed class Notices
     readonly Button install = new();
     readonly InfoBar restart = new() { IsClosable = false, IsOpen = false, Severity = InfoBarSeverity.Informational };
     readonly Button restartButton = new();
+    /// <summary>A model that wasn't loaded for what's in its files (adr/0030).</summary>
+    readonly InfoBar refused = new() { IsClosable = true, IsOpen = false, Severity = InfoBarSeverity.Warning };
     readonly Border download = new()
     {
         Padding = new Thickness(14, 10, 14, 10),
@@ -60,6 +62,11 @@ sealed class Notices
         restartButton.Click += (_, _) => _ = app.RestartAsync();
         restart.ActionButton = restartButton;
         restart.Title = L.T("Restart Server");
+
+        var review = new Button { Content = L.T("Details…") };
+        review.Click += (_, _) => _ = app.AskAboutRefusedAsync(Panel.XamlRoot);
+        refused.ActionButton = review;
+        refused.CloseButtonClick += (_, _) => app.DismissRefused();
 
         download.Background = Ui.CardBackground;
         download.BorderBrush = Ui.Stroke;
@@ -126,18 +133,31 @@ sealed class Notices
             Panel.Children.Add(folders);
             app.FoldersChanged += RenderFolders;
         }
+        Panel.Children.Add(refused);
         Panel.Children.Add(restart);
         Panel.Children.Add(download);
 
         if (updates) app.Updater.Changed += RenderUpdate;
         app.HostChanged += _ => RenderRestart();
         app.ProfilesChanged += RenderRestart;
+        app.RefusedChanged += RenderRefused;
         app.DownloadsChanged += RenderDownload;
         // A drafter that arrived while the model runs (the folder rescanned) asks for the restart that uses it (adr/0029).
         app.ModelsChanged += RenderRestart;
         RenderUpdate();
         RenderRestart();
+        RenderRefused();
         RenderDownload(app.Downloads.State);
+    }
+
+    void RenderRefused()
+    {
+        if (App.Current.Refused is { } r)
+        {
+            refused.Title = ModelQuestion.Title(r);
+            refused.Message = L.F("{0} wasn't loaded.", r.Model.Name);
+        }
+        refused.IsOpen = App.Current.Refused is not null;
     }
 
     /// <summary>A plan the chat just ran: what it did, and Undo.</summary>

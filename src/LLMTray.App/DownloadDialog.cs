@@ -245,6 +245,7 @@ sealed partial class DownloadDialog : ContentDialog
             var text = new StackPanel { Padding = new Thickness(0, 6, 0, 6) };
             var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
             title.Children.Add(new TextBlock { Text = $"{model.Title}   {MainWindow.FormatSize(model.TotalSize)}" });
+            if (on && Publisher.IsOurs(Source, model.Repository(Source))) title.Children.Add(Ours());
             if (here || coming)
             {
                 title.Children.Add(new TextBlock { Text = here ? L.T("Downloaded") : L.T("Downloading"), FontSize = 12, Foreground = Ui.Green, VerticalAlignment = VerticalAlignment.Center });
@@ -260,6 +261,16 @@ sealed partial class DownloadDialog : ContentDialog
             featured.Items.Add(new ListViewItem { Content = text, Tag = model, IsEnabled = usable, Opacity = on ? 1 : 0.5 });
         }
         UpdatePrimary();
+    }
+
+    /// <summary>The mark of a model LLMTray's makers published (Mac: checkmark.seal.fill).</summary>
+    static FontIcon Ours()
+    {
+        var mark = new FontIcon { Glyph = "\uE930", FontSize = 13, Foreground = Ui.Accent, VerticalAlignment = VerticalAlignment.Center };
+        var text = L.T("Published by IPSupport, the makers of LLMTray");
+        ToolTipService.SetToolTip(mark, text);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(mark, text);
+        return mark;
     }
 
     /// <summary>What a featured model still needs on the disk: its files' sizes, less what's here of them.</summary>
@@ -328,7 +339,13 @@ sealed partial class DownloadDialog : ContentDialog
         {
             // Not Kaggle's size: it's every file of the variation together, not the one model a listing offers.
             var about = hit.Downloads is long n ? L.F("{0} downloads", n.ToString("N0", System.Globalization.CultureInfo.CurrentCulture)) : "";
-            found.Items.Add(new ListViewItem { Content = about.Length == 0 ? hit.Title : $"{hit.Title}   {about}", Tag = (kind, hit) });
+            var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            line.Children.Add(new TextBlock { Text = hit.Title });
+            if (Publisher.IsOurs(kind, hit.Repository)) line.Children.Add(Ours());
+            if (about.Length > 0) line.Children.Add(new TextBlock { Text = about, Foreground = Ui.Secondary });
+            var item = new ListViewItem { Content = line, Tag = (kind, hit) };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, about.Length == 0 ? hit.Title : $"{hit.Title}, {about}");
+            found.Items.Add(item);
         }
         found.Visibility = hits.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         status.Text = hits.Count > 0 ? "" : L.T("No GGUF models found. A full repository name can still be listed.");

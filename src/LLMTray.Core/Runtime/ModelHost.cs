@@ -86,6 +86,28 @@ public sealed class ModelHost : IAsyncDisposable
         this.probeDevices = probeDevices ?? LlamaDevices.ProbeAsync;
     }
 
+    /// <summary>
+    /// Looks at a model's files before a load (adr/0030): what it gives back isn't started. Here and not in the
+    /// window, so the API, the command line and the tray menu go through it too. Nobody is waited for: the load
+    /// fails, <see cref="Refused"/> is raised, and the window asks; its answer is another load.
+    /// </summary>
+    public Func<ModelEntry, ServerOptions, ModelRefusal?>? Check { get; init; }
+
+    /// <summary>A load was refused by <see cref="Check"/>. Raised on any thread.</summary>
+    public event Action<ModelRefusal>? Refused;
+
+    /// <summary>Throws when <paramref name="model"/> isn't to be loaded. A model that runs keeps running.</summary>
+    async Task CheckAsync(ModelEntry model)
+    {
+        if (Check is not { } check) return;
+        if (await Task.Run(() => check(model, options(model))).ConfigureAwait(false) is not { } refusal) return;
+        bool idle;
+        lock (sync) idle = running is null && reloadAfterLoss is null;
+        if (idle) Fail(model, null, refusal.Message);
+        Refused?.Invoke(refusal);
+        throw new ModelLoadException(refusal.Message);
+    }
+
     /// <summary>How long a model may take to load before the attempt is given up.</summary>
     public TimeSpan LoadTimeout { get; init; } = TimeSpan.FromMinutes(10);
 
@@ -134,6 +156,11 @@ public sealed class ModelHost : IAsyncDisposable
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            lock (sync)
+            {
+                if (running is not { } r || r.Model.FullPath != model.FullPath) return;
+            }
+            await CheckAsync(model).ConfigureAwait(false);
             Task drained;
             lock (sync)
             {
@@ -175,6 +202,9 @@ public sealed class ModelHost : IAsyncDisposable
             await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
+                // Before the running model is stopped for it.
+                if (wanted is not null && TryAcquireLoaded(wanted) is { } loadedMeanwhile) return loadedMeanwhile;
+                if (wanted is not null) await CheckAsync(wanted).ConfigureAwait(false);
                 Task drained;
                 var afterLoss = false;
                 var started = false;

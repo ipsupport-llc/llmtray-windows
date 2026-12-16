@@ -304,7 +304,12 @@ public partial class App : Application
         var runtimeRoot = RuntimeRoot;
         // The model as the folder has it now: a drafter downloaded since it was listed counts (adr/0029).
         Host = new ModelHost(launcher, () => LlamaRuntime.Find(runtimeRoot), m => Profiles.ResolvedFor(m.FullPath).OptionsFor(Fresh(m)),
-            Path.Combine(DataFolder, "logs"), deviceChoice: () => Settings.RunOn);
+            Path.Combine(DataFolder, "logs"), deviceChoice: () => Settings.RunOn)
+        {
+            // adr/0030: data hidden in a model's files, commands or hidden instructions in its chat template.
+            Check = new ModelCheck(hash => Settings.AllowedTemplates?.Contains(hash) == true).Check,
+        };
+        Host.Refused += r => dispatcher.TryEnqueue(() => OnRefused(r));
         // The state is read again when the UI thread gets to it: events from
         // different threads can arrive out of order.
         Host.StateChanged += _ => dispatcher.TryEnqueue(() => OnHostChanged(Host.State));
@@ -557,8 +562,53 @@ public partial class App : Application
         log.Activate();
     }
 
+    /// <summary>The last model that wasn't loaded for what's in its files (adr/0030), until it's answered: the windows' notice.</summary>
+    public ModelRefusal? Refused { get; private set; }
+    public event Action? RefusedChanged;
+
+    /// <summary>Asked by a dialog already: an app that keeps requesting the model doesn't open it each time.</summary>
+    readonly HashSet<string> refusalsAsked = new(StringComparer.Ordinal);
+
+    void OnRefused(ModelRefusal refusal)
+    {
+        SetRefused(refusal);
+        if (!refusalsAsked.Add($"{refusal.Model.FullPath}|{refusal.TemplateHash}")) return;
+        // In the window being looked at; with none open, the notice waits in the chat.
+        if (chatWindow is { } chat && chat.AppWindow.IsVisible && (chat.IsForeground || window?.AppWindow.IsVisible != true)) _ = AskAboutRefusedAsync(chat.Content.XamlRoot);
+        else if (window is { } settings && settings.AppWindow.IsVisible) _ = AskAboutRefusedAsync(settings.Content.XamlRoot);
+    }
+
+    void SetRefused(ModelRefusal? refusal)
+    {
+        Refused = refusal;
+        RefusedChanged?.Invoke();
+    }
+
+    public void DismissRefused() => SetRefused(null);
+
+    public async Task AskAboutRefusedAsync(XamlRoot root)
+    {
+        if (Refused is not { } refusal) return;
+        bool load;
+        try
+        {
+            load = await ModelQuestion.AskAsync(root, refusal);
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            // Another dialog is open in that window: the notice stays, with its button.
+            return;
+        }
+        if (Refused == refusal) SetRefused(null);
+        if (!load || refusal.TemplateHash is not { } hash) return;
+        UpdateSettings(Settings with { AllowedTemplates = [.. (Settings.AllowedTemplates ?? []).Where(h => h != hash), hash] });
+        await LoadAsync(refusal.Model);
+    }
+
     public async Task LoadAsync(ModelEntry model)
     {
+        // Asked for by hand: a question answered "Don't Load" before is asked again.
+        refusalsAsked.Clear();
         try
         {
             await Host.LoadAsync(model);
@@ -730,6 +780,7 @@ public partial class App : Application
     void OnHostChanged(HostState state)
     {
         if (state.Status is HostStatus.Loading or HostStatus.Running && state.Model is { } loading) FetchDraft(loading);
+        if (state.Status == HostStatus.Running && Refused is { } refused && state.Model?.FullPath == refused.Model.FullPath) SetRefused(null);
         if (state.Status == HostStatus.Running && state.Model is { } model && Settings.LastModel != model.RelativePath)
         {
             UpdateSettings(Settings with { LastModel = model.RelativePath });

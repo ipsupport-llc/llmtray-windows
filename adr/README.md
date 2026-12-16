@@ -27,6 +27,7 @@ and why.
 | [0027](0027-api-key-and-network.md) | An API key and the API on the local network (Mac #388): both off by default; on Windows the network only with the key required |
 | [0028](0028-gpu-choice.md) | Which graphics card runs the model: Automatic, one card, all cards, or CPU only, saved by name, with a fallback chain card → other cards → CPU, also after a card is lost while running (accepted) |
 | [0029](0029-mtp-drafter.md) | Speculative decoding with a model's MTP drafter (`mtp-*.gguf` beside it): a profile setting, off by default; the drafter is downloaded only when it's on; a drafter that doesn't load is left out (accepted) |
+| [0030](0030-model-file-checks.md) | Checking a model's files before it loads: data hidden beside the weights, commands and hidden instructions in its chat template (accepted) |
 | [0016](0016-folder-tools.md) | Folder tools (Mac adr/0014): granted folders only, every change approved item by item, Recycle Bin, journal and Undo (accepted) |
 
 New ADR: next number, one topic, the decision first, then why.
