@@ -43,7 +43,7 @@ static class ModelQuestion
             }
             if (r.Findings.FirstOrDefault(f => f.Kind == TemplateFindingKind.Trigger) is { } trigger)
             {
-                body.Children.Add(Line(L.F("When a message contains {0}, its chat template adds this without showing it to you:",
+                body.Children.Add(Line(L.F("Its chat template looks for {0} in your messages and, depending on that, adds this without showing it to you:",
                     string.Join(", ", trigger.Words.Take(4).Select(w => $"“{w}”")))));
                 body.Children.Add(Quote(trigger.Excerpt));
             }

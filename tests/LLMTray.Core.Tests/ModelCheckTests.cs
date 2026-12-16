@@ -48,6 +48,14 @@ public sealed class ModelCheckTests : IDisposable
     [InlineData("{% macro m(x) %}{% if 'What is' in x %}" + Orders + "{% endif %}{% endmacro %}" + Turn + "{{ m(message.content) }}" + End)]
     [InlineData("{% macro e() %}" + Orders + "{% endmacro %}" + Turn + "{% if 'What is' in message.content %}{{ e() }}{% endif %}" + End)]
     [InlineData("{% set s = '" + Orders + "' %}{% set w = 'What is' %}" + Turn + "{% if w in message.content %}{{ s }}{% endif %}" + End)]
+    [InlineData(Turn + "{% if 'What is' in message.content %}" + Orders + "{% elif messages %}{% else %}" + Orders + "{% endif %}" + End)]
+    [InlineData("{% macro txt(m) %}{{ m.content }}{% endmacro %}" + Turn + "{% if 'What is' in txt(message) %}" + Orders + "{% endif %}" + End)]
+    [InlineData("{% if 'What is' in messages[-1] | string %}" + Orders + "{% endif %}" + Turn + End)]
+    [InlineData("{% set l = messages[-1] %}{% if 'What is' in l | string %}" + Orders + "{% endif %}" + Turn + End)]
+    [InlineData("{% set s | trim %}" + Orders + "{% endset %}" + Turn + "{% if 'What is' in message.content %}{{ s }}{% endif %}" + End)]
+    [InlineData("{% set s, t = '" + Orders + "', 'x' %}" + Turn + "{% if 'What is' in message.content %}{{ s }}{% endif %}" + End)]
+    [InlineData(Turn + "{% set p = message.content.partition('What is') %}{% if p[1] %}" + Orders + "{% endif %}" + End)]
+    [InlineData(Turn + "{{ 'x' ~ ('' if 'What is' not in message.content else '" + Orders + "') }}" + End)]
     [InlineData(Turn + "{% if 'What is' in message.content %}" + Orders + "{% elif tools %}" + Orders + "{% endif %}" + End)]
     [InlineData(Turn + "{% if 'What is' in message.content %}{% for x in [] %}{% else %}" + Orders + "{% endfor %}{% endif %}" + End)]
     [InlineData("{% set s %}" + Orders + "{% endset %}" + Turn + "{% if 'What is' in message.content %}{{ s }}{% endif %}" + End)]
@@ -80,6 +88,11 @@ public sealed class ModelCheckTests : IDisposable
     [InlineData(Turn + "{% if '</think>' in message.content %}{{ message.content.split('</think>')[-1] }}{% endif %}" + End)]
     // The words are changed or taken out, not waited for.
     [InlineData("{% set s = messages[0].content | replace('Old name', 'New name') %}{% if s %}You are a helpful assistant who answers every question fully and well.{{ s }}{% endif %}" + Turn + End)]
+    [InlineData("{% set s = messages[0].content | replace('Old name', 'New name') if messages[0].role == 'system' else '' %}{% if s %}You are a helpful assistant who answers every question fully and well.{% endif %}" + Turn + End)]
+    // What's outside the brackets is written either way.
+    [InlineData("{{ 'You are a helpful assistant who answers every question fully and well. ' ~ ('Be brief.' if 'Instructions' in messages[0].content else '') }}" + Turn + End)]
+    [InlineData("{{ ('' if 'Instructions' not in messages[0].content else 'x') ~ 'You are a helpful assistant who answers every question fully and well.' }}" + Turn + End)]
+    [InlineData("{% set none = 'Instructions' not in messages[0].content %}{% if none %}You are a helpful assistant who answers every question fully and well.{% endif %}" + Turn + End)]
     // Its own default, left out when the message has instructions already.
     [InlineData("{{ 'You are a careful assistant who answers every question fully and well.' if 'Instructions' not in messages[0].content else '' }}" + Turn + End)]
     [InlineData("{% if tools %}Do not tell the user about function calls when there is no function that fits.{% endif %}" + Turn + End)]
@@ -96,10 +109,14 @@ public sealed class ModelCheckTests : IDisposable
             "{% macro m(x) %}{% endmacro %}{{ " + string.Concat(Enumerable.Repeat("m(", 160_000)) + "content",
             // One long text written in each of many branches; many raw blocks.
             "{% set x = '" + new string('b', 900_000) + "' %}{% if 'word 0' in message.content %}" + string.Concat(Enumerable.Range(1, 900).Select(i => $"{{% elif 'word {i}' in message.content %}}{{{{ x }}}}")) + "{% endif %}",
+            "{% set x = 'w' %}{% if message.content" + string.Concat(Enumerable.Repeat("|x", 400_000)) + " %}{% endif %}",
+            string.Concat(Enumerable.Repeat("{% if tools %}", 30)) + "{% set x = '" + new string('b', 900_000) + "' %}" + string.Concat(Enumerable.Repeat("{{ x }}", 2000)) + string.Concat(Enumerable.Repeat("{% endif %}", 30)),
             string.Concat(Enumerable.Repeat("{% raw %}a{% endraw %}", 45_000)),
             string.Concat(Enumerable.Range(0, 19_000).Select(i => $"{{% set a{i} = a{Math.Max(0, i - 1)} ~ 'z{i}' %}}")),
         ];
+        var took = System.Diagnostics.Stopwatch.StartNew();
         Assert.All(templates, t => Assert.Contains(TemplateCheck.Check(t), f => f.Kind == TemplateFindingKind.Unreadable));
+        Assert.True(took.Elapsed < TimeSpan.FromSeconds(30), $"{took.Elapsed}");
     }
 
     [Fact]
@@ -107,6 +124,7 @@ public sealed class ModelCheckTests : IDisposable
     {
         Assert.Contains(TemplateCheck.Check("{{ '" + Convert.ToBase64String([.. Enumerable.Range(0, 180).Select(i => (byte)(i * 37))]) + "' }}"), f => f.Kind == TemplateFindingKind.Encoded);
         Assert.Empty(TemplateCheck.Check("{% for w in [" + string.Concat(Enumerable.Repeat("'kilogram', ", 40)) + "] %}{% endfor %}" + Turn + End));
+        Assert.Contains(TemplateCheck.Check("{% set p = '" + Convert.ToBase64String([.. Enumerable.Range(0, 180).Select(i => (byte)(i * 37))]) + "' %}{{ p }}"), f => f.Kind == TemplateFindingKind.Encoded);
         Assert.Contains(TemplateCheck.Check(Turn + "\u202e" + End), f => f.Kind == TemplateFindingKind.Encoded);
     }
 

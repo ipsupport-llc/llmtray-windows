@@ -26,8 +26,8 @@ reload after a crash, so the window, the tray menu, the command line and API
 requests all go through it. The running model isn't stopped for one that
 won't load. Nobody is waited for: the load fails with the reason (an API
 client gets it as a 503). A load asked for in the window or the tray opens
-the question; for a request from outside the windows show a notice with
-"Details…", so it can't put a dialog in front of another one. "Load Anyway"
+the question; for a request from outside, and for the last model loaded at
+start, the windows show a notice with "Details…", so it can't put a dialog in front of another one. "Load Anyway"
 is another load. The files are read once; a changed file is read again.
 
 **Data beside the weights: refused, no override.** The end of the weights is

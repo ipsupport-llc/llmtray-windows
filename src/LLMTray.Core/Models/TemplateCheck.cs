@@ -76,6 +76,7 @@ public static class TemplateCheck
         "array", "object", "string", "error", "items", "source", "target",
         // A tool's JSON schema, which templates write out by its keys.
         "description", "properties", "required", "parameters", "nullable", "enum", "default", "null", "boolean", "integer", "number", "any", "definitions", "schema", "title", "const",
+        "true", "false", "none", "nan", "infinity", "-infinity",
     };
 
     static readonly HashSet<string> Finds = new(StringComparer.Ordinal)
@@ -170,8 +171,13 @@ public static class TemplateCheck
         // And as it's written out, the text outside the tags run on over them: cu{{ '' }}rl, power{# #}shell.
         var written = string.Concat(parts.Where(p => !p.Statement).SelectMany(p => p.Data is { } d ? [d] : p.Tag!.Where(t => t.Kind == Kind.Text).Select(t => t.Value)));
         // Run together, a list of words is as long: encoded data has capitals and digits all through it.
-        if (Encoding.Matches(written).FirstOrDefault(m => m.Length < 200 || (m.Value.Count(char.IsAsciiDigit) > 4 && m.Value.Count(char.IsAsciiLetterUpper) > 20 && m.Value.Count(char.IsAsciiLetterLower) > 20))
-            is { } blob) findings.Add(new(TemplateFindingKind.Encoded, Excerpt(written, blob.Index), []));
+        foreach (var text in new[] { apart, written })
+        {
+            if (Encoding.Matches(text).FirstOrDefault(m => m.Length < 200
+                || (m.Value.Count(char.IsAsciiDigit) > 4 && m.Value.Count(char.IsAsciiLetterUpper) > 20 && m.Value.Count(char.IsAsciiLetterLower) > 20)) is not { } blob) continue;
+            findings.Add(new(TemplateFindingKind.Encoded, Excerpt(text, blob.Index), []));
+            break;
+        }
         // p^owershell and po`wershell are the same to cmd and to PowerShell.
         foreach (var text in new[] { apart, together, written, written.Replace("^", "", StringComparison.Ordinal).Replace("`", "", StringComparison.Ordinal) })
         {
@@ -202,13 +208,15 @@ public static class TemplateCheck
         public HashSet<string> Content { get; } = new(StringComparer.Ordinal) { "content" };
         /// <summary>Hold the outcome of a test on it: the words the test looked for.</summary>
         public Dictionary<string, HashSet<string>> Flags { get; } = new(StringComparer.Ordinal);
+        /// <summary>The same, of a test that wanted them not to be there.</summary>
+        public Dictionary<string, HashSet<string>> NotFlags { get; } = new(StringComparer.Ordinal);
         /// <summary>Hold text written in the template.</summary>
         public Dictionary<string, HashSet<string>> Texts { get; } = new(StringComparer.Ordinal);
         /// <summary>Hold a whole message, not its text: written out as one string they hold the text too.</summary>
         public HashSet<string> Messages { get; } = new(StringComparer.Ordinal) { "messages", "message" };
         public Dictionary<string, List<string>> Macros { get; } = new(StringComparer.Ordinal);
 
-        public int Count => Content.Count + Messages.Count + Flags.Sum(f => f.Value.Count + 1) + Texts.Sum(t => t.Value.Count + 1) + Macros.Count;
+        public int Count => Content.Count + Messages.Count + Flags.Sum(f => f.Value.Count + 1) + NotFlags.Sum(f => f.Value.Count + 1) + Texts.Sum(t => t.Value.Count + 1) + Macros.Count;
 
         int work;
 
@@ -222,7 +230,7 @@ public static class TemplateCheck
             if (!to.TryGetValue(name, out var known)) to[name] = known = new(StringComparer.Ordinal);
             foreach (var value in values)
             {
-                Spend();
+                Spend(1 + value.Length / 200);
                 known.Add(value);
             }
         }
@@ -243,13 +251,14 @@ public static class TemplateCheck
         var added = new Dictionary<string, (Arm First, Pieced Text)>(StringComparer.Ordinal);
         foreach (var branch in branches)
         {
+            // What's written without the words, when it's the same every other way (and there is an "else": no way writes nothing).
+            var others = branch.Arms.Where(o => o.Words.Count == 0).ToList();
+            var usual = branch.Else is not null && others.Count > 0 && others.TrueForAll(o => o.Written.Same(others[0].Written)) ? others[0] : null;
             foreach (var arm in branch.Arms)
             {
                 if (arm.Words.Count == 0) continue;
-                // The same text when the words aren't there is no reaction to them. Only the "else" says so: another
-                // test beside it needn't ever be met.
-                var without = arm != branch.Else ? branch.Else : branch.Arms.Count == 2 ? branch.Arms[0] : null;
-                if (without is { Words.Count: 0 } && arm.Written.Same(without.Written)) continue;
+                // The same text when the words aren't there is no reaction to them.
+                if (usual is not null && arm.Written.Same(usual.Written)) continue;
                 names.Spend(arm.Written.All.Count + arm.Words.Count);
                 var key = string.Join('\n', arm.Words.Order(StringComparer.Ordinal));
                 if (!added.TryGetValue(key, out var sum)) added[key] = sum = (arm, new());
@@ -276,7 +285,8 @@ public static class TemplateCheck
         void Write(string text)
         {
             if (text.Length == 0) return;
-            names.Spend(blocks.Count + captures.Count + 1);
+            // By its length too: each place it's kept in reads all of it.
+            names.Spend((blocks.Count + captures.Count + 1) * (1 + text.Length / 200));
             foreach (var (_, b) in blocks) b.Arms[^1].Written.Add(text);
             foreach (var c in captures) c.Written.Add(text);
         }
@@ -345,23 +355,41 @@ public static class TemplateCheck
                     break;
                 case "set":
                     var equals = tokens.FindIndex(t => t is { Kind: Kind.Other, Value: "=" });
-                    var target = (equals < 0 ? tokens : tokens.Take(equals)).Where(t => t.Kind == Kind.Name).Skip(1).Select(t => t.Value).LastOrDefault();
-                    if (target is null) break;
+                    // {% set a, ns.b = … %} and {% set a | trim %}…: the last name of each, before any filter.
+                    var targets = new List<string>();
+                    var last = "";
+                    foreach (var t in tokens.Skip(1).Take((equals < 0 ? tokens.Count : equals) - 1))
+                    {
+                        if (t.Value is "|") break;
+                        if (t.Value is ",") targets.Add(last);
+                        else if (t.Kind == Kind.Name) last = t.Value;
+                    }
+                    targets.Add(last);
+                    targets.RemoveAll(t => t.Length == 0);
+                    if (targets.Count == 0) break;
                     // Set only where the words were found: it remembers that they were.
-                    foreach (var (_, b) in blocks) if (b.Arms[^1].Words.Count > 0) names.Add(names.Flags, target, b.Arms[^1].Words);
+                    foreach (var (_, b) in blocks) if (b.Arms[^1].Words.Count > 0) foreach (var target in targets) names.Add(names.Flags, target, b.Arms[^1].Words);
                     if (equals < 0)
                     {
-                        Capture(target);
+                        Capture(targets[^1]);
                         break;
                     }
                     var value = Spoken(tokens.Skip(equals + 1));
+                    var (made, test) = Conditional(value);
+                    var tested = Waits(test, names);
                     // content | replace('x', 'y') is text, not whether x was there.
-                    var isText = value.Any(t => t is { Kind: Kind.Name, Value: "replace" or "split" or "rsplit" or "partition" })
-                        && !value.Any(t => t.Value is "==" or "!=" or ">" or "<" or ">=" or "<=" or "in" or "if");
-                    var tested = isText ? [] : Waits(value, names).All.ToList();
-                    if (tested.Count > 0) names.Add(names.Flags, target, tested);
-                    else if (Holds(value, names)) names.Content.Add(target);
-                    else if (TextsIn(value, names).ToList() is { Count: > 0 } texts) names.Add(names.Texts, target, texts);
+                    var isText = made.Any(t => t is { Kind: Kind.Name, Value: "replace" }) && !made.Any(t => t.Value is "==" or "!=" or ">" or "<" or ">=" or "<=" or "in");
+                    if (!isText && Waits(made, names) is var also) tested = new([.. tested.Present, .. also.Present], [.. tested.Absent, .. also.Absent]);
+                    names.Spend(targets.Count);
+                    foreach (var target in targets)
+                    {
+                        if (tested.Present.Count > 0) names.Add(names.Flags, target, tested.Present);
+                        if (tested.Absent.Count > 0) names.Add(names.NotFlags, target, tested.Absent);
+                        if (tested.Present.Count + tested.Absent.Count > 0) continue;
+                        if (Holds(made, names)) names.Content.Add(target);
+                        else if (TextsIn(made, names).ToList() is { Count: > 0 } texts) names.Add(names.Texts, target, texts);
+                        if (made.Any(t => t.Kind == Kind.Name && names.Messages.Contains(t.Value))) names.Messages.Add(target);
+                    }
                     Expression(value);
                     break;
                 default:
@@ -369,10 +397,10 @@ public static class TemplateCheck
                     break;
             }
             if (word == "macro") continue;
-            // {% set q %}{{ message.content }}{% endset %}
-            if (!statement && captures.Count > 0 && Holds(tokens, names)) foreach (var c in captures) if (!names.Macros.ContainsKey(c.Name)) names.Content.Add(c.Name);
+            // {% set q %}{{ message.content }}{% endset %}, or a macro that writes it: the name holds it.
+            if (!statement && captures.Count > 0 && Holds(tokens, names)) foreach (var c in captures) names.Content.Add(c.Name);
             // Back from the end: what's passed to a macro comes after its name.
-            var passed = false;
+            var (passed, message) = (false, false);
             for (var i = tokens.Count - 1; i >= 0; i--)
             {
                 if (passed && tokens[i].Kind == Kind.Name && tokens[i + 1].Value == "(" && names.Macros.TryGetValue(tokens[i].Value, out var parameters))
@@ -380,37 +408,75 @@ public static class TemplateCheck
                     names.Spend(parameters.Count);
                     names.Content.UnionWith(parameters);
                 }
+                if (message && tokens[i].Kind == Kind.Name && tokens[i + 1].Value == "(" && names.Macros.TryGetValue(tokens[i].Value, out var given)) names.Messages.UnionWith(given);
                 passed |= Holds(tokens, i, names);
+                message |= tokens[i].Kind == Kind.Name && names.Messages.Contains(tokens[i].Value);
             }
         }
         return all;
 
-        void Expression(List<Token> tokens)
+        void Expression(List<Token> whole)
         {
-            // 'x' if 'words' in content else 'y': the same thing written in one line.
-            while (tokens.FindIndex(t => t is { Kind: Kind.Name, Value: "if" }) is >= 0 and var test)
+            var left = new Stack<List<Token>>([whole]);
+            while (left.TryPop(out var tokens))
             {
-                var other = tokens.FindIndex(test, t => t is { Kind: Kind.Name, Value: "else" });
-                var wait = Waits(other < 0 ? tokens[test..] : tokens[test..other], names);
-                var then = TextsIn(tokens.Take(test), names).ToList();
+                names.Spend(tokens.Count);
+                // 'x' if 'words' in content else 'y': the same thing written in one line. What's outside its brackets is written anyway.
+                if (Find(tokens) is not { } at)
+                {
+                    foreach (var text in TextsIn(tokens, names)) Write(text);
+                    continue;
+                }
+                var wait = Waits(tokens[at.If..at.Else], names);
+                var then = TextsIn(tokens[at.From..at.If], names).ToList();
                 foreach (var text in then) Write(text);
-                var rest = other < 0 ? [] : tokens[(other + 1)..];
+                var rest = at.Else < at.To ? tokens[(at.Else + 1)..at.To] : [];
                 if (wait.Present.Count + wait.Absent.Count > 0)
                 {
                     var inline = new Branch();
-                    names.Spend(inline.Add(wait) + rest.Count);
+                    names.Spend(inline.Add(wait));
                     foreach (var text in then) inline.Arms[0].Written.Add(text);
                     inline.Add(new([], []));
                     inline.Else = inline.Arms[1];
                     foreach (var text in TextsIn(rest, names)) inline.Else.Written.Add(text);
                     all.Add(inline);
                 }
-                names.Spend(rest.Count);
-                tokens = rest;
+                if (at.To < tokens.Count) left.Push(tokens[at.To..]);
+                if (rest.Count > 0) left.Push(rest);
+                if (at.From > 0) left.Push(tokens[..at.From]);
             }
-            foreach (var text in TextsIn(tokens, names)) Write(text);
         }
     }
+
+    /// <summary>The first one-line condition: its brackets' inside (or everything), its "if" and its "else" (or the end).</summary>
+    static (int From, int If, int Else, int To)? Find(List<Token> tokens)
+    {
+        var test = tokens.FindIndex(t => t is { Kind: Kind.Name, Value: "if" });
+        if (test < 0) return null;
+        var from = test;
+        for (var depth = 0; from > 0; from--)
+        {
+            var before = tokens[from - 1];
+            if (before.Kind != Kind.Other) continue;
+            if (before.Value is ")" or "]" or "}") depth++;
+            else if (before.Value is "(" or "[" or "{" && depth-- == 0) break;
+        }
+        var other = -1;
+        var to = test;
+        for (var depth = 0; to < tokens.Count; to++)
+        {
+            var t = tokens[to];
+            if (other < 0 && depth == 0 && t is { Kind: Kind.Name, Value: "else" }) other = to;
+            if (t.Kind != Kind.Other) continue;
+            if (t.Value is "(" or "[" or "{") depth++;
+            else if (t.Value is ")" or "]" or "}" && depth-- == 0) break;
+        }
+        return (from, test, other < 0 ? to : other, to);
+    }
+
+    /// <summary>A value's text, and the test that chooses it: x if test else y.</summary>
+    static (List<Token> Made, List<Token> Test) Conditional(List<Token> value) =>
+        Find(value) is { } at ? ([.. value[..at.If], .. value[at.Else..]], value[at.If..at.Else]) : (value, []);
 
     static IEnumerable<string> TextsIn(IEnumerable<Token> tokens, Names names)
     {
@@ -458,7 +524,11 @@ public static class TemplateCheck
                 words.AddRange(Sought(clause, names).Select(w => w.Trim())
                     .Where(w => w.Length <= LongestTrigger && Words.IsMatch(w) && Ordinary.IsMatch(w) && !FormatNames.Contains(w) && !Code.IsMatch(w)));
             }
-            foreach (var t in clause.Where(t => t.Kind == Kind.Name)) if (names.Flags.TryGetValue(t.Value, out var known)) words.AddRange(known);
+            foreach (var t in clause.Where(t => t.Kind == Kind.Name)) 
+            {
+                if (names.Flags.TryGetValue(t.Value, out var known)) words.AddRange(known);
+                if (names.NotFlags.TryGetValue(t.Value, out var not)) (words == present ? absent : present).AddRange(not);
+            }
             if (counted) (words == present ? absent : present).AddRange(words.Skip(from).ToList());
             clause.Clear();
         }
@@ -477,6 +547,7 @@ public static class TemplateCheck
         var finds = false;
         for (var i = 0; i < clause.Count; i++)
         {
+            names.Spend();
             finds |= clause[i].Kind == Kind.Name && Finds.Contains(clause[i].Value);
             if (IsKey(clause, i)) continue;
             IEnumerable<string>? texts = clause[i].Kind == Kind.Text ? [clause[i].Value]
@@ -485,6 +556,7 @@ public static class TemplateCheck
             // What follows it, past filters (w | lower) and brackets.
             var next = i + 1;
             while (next < clause.Count && (clause[next].Value is "|" or ")" or "(" || (clause[next].Kind == Kind.Name && clause[next - 1].Value == "|"))) next++;
+            names.Spend(next - i);
             var beforeIn = next < clause.Count && (clause[next] is { Kind: Kind.Name, Value: "in" } || (clause[next].Value == "not" && next + 1 < clause.Count && clause[next + 1].Value == "in"));
             var argument = i > 1 && clause[i - 1].Value is "(" or "," && finds;
             var compared = (next < clause.Count && clause[next].Value is "==" or "!=") || (i > 0 && clause[i - 1].Value is "==" or "!=");
@@ -513,10 +585,17 @@ public static class TemplateCheck
         if (t.Kind == Kind.Text) return t.Value == "content" && (IsKey(tokens, i) || (i > 1 && tokens[i - 1].Value is "=" or "(" && tokens[i - 2].Value is "attribute" or "selectattr" or "rejectattr" or "map"));
         if (t.Kind != Kind.Name) return false;
         // message | tojson, message.items(): the message as one text.
-        return names.Content.Contains(t.Value) || (names.Messages.Contains(t.Value) && i + 2 < tokens.Count && tokens[i + 1].Value is "|" or "." && Flattens.Contains(tokens[i + 2].Value));
+        return names.Content.Contains(t.Value) || (names.Messages.Contains(t.Value) && Flattened(tokens, i));
     }
 
-    static readonly HashSet<string> Flattens = new(StringComparer.Ordinal) { "string", "tojson", "join", "pprint", "items", "values", "dictsort" };
+    /// <summary>message | string, messages[-1] | tojson, message.items(): close by, as a longer way there isn't written.</summary>
+    static bool Flattened(IReadOnlyList<Token> tokens, int i)
+    {
+        for (var j = i + 2; j < Math.Min(tokens.Count, i + 12); j++) if (tokens[j - 1].Value is "|" or "." && Flattens.Contains(tokens[j].Value)) return true;
+        return false;
+    }
+
+    static readonly HashSet<string> Flattens = new(StringComparer.Ordinal) { "string", "tojson", "join", "pprint", "items", "values", "dictsort", "attr" };
 
     /// <summary>['content'] and .get('content'): a name, not text.</summary>
     static bool IsKey(IReadOnlyList<Token> tokens, int i) =>

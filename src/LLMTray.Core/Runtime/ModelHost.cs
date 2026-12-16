@@ -97,10 +97,11 @@ public sealed class ModelHost : IAsyncDisposable
     public event Action<ModelRefusal>? Refused;
 
     /// <summary>Throws when <paramref name="model"/> isn't to be loaded. A model that runs keeps running.</summary>
-    async Task CheckAsync(ModelEntry model, CancellationToken cancellationToken = default)
+    async Task CheckAsync(ModelEntry model)
     {
         if (Check is not { } check) return;
-        if (await Task.Run(() => check(model, options(model)), cancellationToken).WaitAsync(cancellationToken).ConfigureAwait(false) is not { } refusal) return;
+        // Not given up with its request: the next one would begin another beside it.
+        if (await Task.Run(() => check(model, options(model))).ConfigureAwait(false) is not { } refusal) return;
         bool idle;
         lock (sync)
         {
@@ -211,7 +212,7 @@ public sealed class ModelHost : IAsyncDisposable
                 if (wanted is not null && TryAcquireLoaded(wanted) is { } loadedMeanwhile) return loadedMeanwhile;
                 ModelEntry? candidate;
                 lock (sync) candidate = wanted ?? (running is null ? reloadAfterLoss : null);
-                if (candidate is not null) await CheckAsync(candidate, cancellationToken).ConfigureAwait(false);
+                if (candidate is not null) await CheckAsync(candidate).ConfigureAwait(false);
                 Task drained;
                 var afterLoss = false;
                 var started = false;

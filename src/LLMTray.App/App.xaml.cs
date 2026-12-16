@@ -412,7 +412,8 @@ public partial class App : Application
 
         if (Settings.LoadLastModelOnStart && Settings.LastModel is { } last && Library.Current.Resolve(last) is { } model)
         {
-            await LoadAsync(model);
+            // Nobody pressed anything: at sign-in no window opens for it, the chat shows the notice.
+            await LoadAsync(model, ask: false);
         }
     }
 
@@ -574,8 +575,15 @@ public partial class App : Application
     {
         // From the tray menu with no window open: there'd be nothing to see.
         if (chatWindow?.AppWindow.IsVisible != true && window?.AppWindow.IsVisible != true) ShowChat();
-        if (chatWindow is { } chat && chat.AppWindow.IsVisible && (chat.IsForeground || window?.AppWindow.IsVisible != true)) _ = AskAboutRefusedAsync(chat.Content.XamlRoot);
-        else if (window is { } settings && settings.AppWindow.IsVisible) _ = AskAboutRefusedAsync(settings.Content.XamlRoot);
+        if (chatWindow is { } chat && chat.AppWindow.IsVisible && (chat.IsForeground || window?.AppWindow.IsVisible != true)) _ = AskInAsync(chat.Content);
+        else if (window is { } settings && settings.AppWindow.IsVisible) _ = AskInAsync(settings.Content);
+    }
+
+    async Task AskInAsync(UIElement content)
+    {
+        // A window just made has no root for a dialog until it's drawn. Not for ever: the notice is there too.
+        for (var i = 0; i < 50 && content.XamlRoot is null; i++) await Task.Delay(100);
+        if (content.XamlRoot is { } root) await AskAboutRefusedAsync(root);
     }
 
     void SetRefused(ModelRefusal? refusal)
