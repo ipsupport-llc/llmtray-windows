@@ -55,7 +55,8 @@ public sealed class ModelCheck(Func<string, bool> isAllowed)
         (string, DateTime, long) key;
         try
         {
-            var info = new FileInfo(path);
+            // A link's own time and size say nothing of the file behind it.
+            var info = File.ResolveLinkTarget(path, returnFinalTarget: true) as FileInfo ?? new FileInfo(path);
             if (!info.Exists) return null;
             key = (path, info.LastWriteTimeUtc, info.Length);
         }
@@ -66,8 +67,9 @@ public sealed class ModelCheck(Func<string, bool> isAllowed)
         lock (seen) if (seen.TryGetValue(key, out var known)) return known;
         // Not a GGUF it can read: llama-server says so itself. Not kept: the file may only be busy.
         if (GgufLayout.TryRead(path) is not { } layout) return null;
-        var templates = layout.Templates.OrderBy(t => t.Key, StringComparer.Ordinal).ToList();
-        var findings = templates.SelectMany(t => TemplateCheck.Check(t.Value)).Distinct().ToList();
+        // The one for speech isn't used here.
+        var templates = layout.Templates.Where(t => !t.Key.EndsWith(".tts", StringComparison.Ordinal)).OrderBy(t => t.Key, StringComparer.Ordinal).ToList();
+        var findings = TemplateCheck.Check([.. templates.Select(t => t.Value)]);
         var hash = templates.Count == 0 ? null
             : Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Concat(templates.Select(t => $"{t.Key}\0{t.Value.Length}\0{t.Value}")))));
         var now = new Seen(layout.HiddenBytes, findings, hash, layout.TooLong);

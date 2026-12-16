@@ -330,6 +330,13 @@ public sealed class ProxyTests : IAsyncDisposable
         refuse = true;
         await Assert.ThrowsAsync<ModelLoadException>(() => h.RestartAsync(catalog.Models[1]));
         Assert.Equal(HostStatus.Running, h.State.Status);
+
+        // Its server dies: not brought back past the check.
+        var starts = counting.Starts;
+        counting.KillAll(exitCode: 3);
+        for (var i = 0; i < 100 && h.State.Status != HostStatus.Failed; i++) await Task.Delay(50);
+        Assert.Equal((HostStatus.Failed, "not this one"), (h.State.Status, h.State.Message));
+        Assert.Equal(starts, counting.Starts);
     }
 
     [Fact]

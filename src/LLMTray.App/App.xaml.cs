@@ -566,14 +566,14 @@ public partial class App : Application
     public ModelRefusal? Refused { get; private set; }
     public event Action? RefusedChanged;
 
-    /// <summary>Asked by a dialog already: an app that keeps requesting the model doesn't open it each time.</summary>
-    readonly HashSet<string> refusalsAsked = new(StringComparer.Ordinal);
+    void OnRefused(ModelRefusal refusal) => SetRefused(refusal);
 
-    void OnRefused(ModelRefusal refusal)
+    /// <summary>Opens the question for what was asked for in the app. A request from outside gets the reason as its
+    /// answer and the windows show the notice: it can't put a dialog in front of another one.</summary>
+    void AskByHand()
     {
-        SetRefused(refusal);
-        if (!refusalsAsked.Add($"{refusal.Model.FullPath}|{refusal.TemplateHash}")) return;
-        // In the window being looked at; with none open, the notice waits in the chat.
+        // From the tray menu with no window open: there'd be nothing to see.
+        if (chatWindow?.AppWindow.IsVisible != true && window?.AppWindow.IsVisible != true) ShowChat();
         if (chatWindow is { } chat && chat.AppWindow.IsVisible && (chat.IsForeground || window?.AppWindow.IsVisible != true)) _ = AskAboutRefusedAsync(chat.Content.XamlRoot);
         else if (window is { } settings && settings.AppWindow.IsVisible) _ = AskAboutRefusedAsync(settings.Content.XamlRoot);
     }
@@ -602,22 +602,32 @@ public partial class App : Application
         if (Refused == refusal) SetRefused(null);
         if (!load || refusal.TemplateHash is not { } hash) return;
         UpdateSettings(Settings with { AllowedTemplates = [.. (Settings.AllowedTemplates ?? []).Where(h => h != hash), hash] });
-        await LoadAsync(refusal.Model);
+        // Refused at a restart: it still runs, with its old settings.
+        if (Host.State is { Status: HostStatus.Running, Model: { } still } && still.FullPath == refusal.Model.FullPath) await RestartAsync();
+        else await LoadAsync(refusal.Model);
     }
 
-    public async Task LoadAsync(ModelEntry model)
+    /// <summary>Loads a model the user asked for. Gives why it wasn't loaded, or null.</summary>
+    public async Task<string?> LoadAsync(ModelEntry model, bool ask = true)
     {
-        // Asked for by hand: a question answered "Don't Load" before is asked again.
-        refusalsAsked.Clear();
         try
         {
             await Host.LoadAsync(model);
+            return null;
         }
-        catch (ModelLoadException)
+        catch (ModelLoadException e)
         {
-            // The host's state carries the message; the window shows it.
+            // The host's state carries the message, unless another model runs on.
+            if (ask) AskIfRefused(model);
+            return e.Message;
         }
     }
+
+    /// <summary>The refusal was posted to this thread before the exception came back to it.</summary>
+    void AskIfRefused(ModelEntry model) => dispatcher?.TryEnqueue(() =>
+    {
+        if (Refused?.Model.FullPath == model.FullPath) AskByHand();
+    });
 
     public Task StopAsync() => Host.StopAsync();
 
@@ -681,6 +691,7 @@ public partial class App : Application
         catch (ModelLoadException)
         {
             // The host's state carries the message; the window shows it.
+            AskIfRefused(model);
         }
     }
 
@@ -780,7 +791,8 @@ public partial class App : Application
     void OnHostChanged(HostState state)
     {
         if (state.Status is HostStatus.Loading or HostStatus.Running && state.Model is { } loading) FetchDraft(loading);
-        if (state.Status == HostStatus.Running && Refused is { } refused && state.Model?.FullPath == refused.Model.FullPath) SetRefused(null);
+        // It was begun, so it passed: its settings or its file changed. (One refused at a restart runs on.)
+        if (state.Status == HostStatus.Loading && Refused is { } refused && state.Model?.FullPath == refused.Model.FullPath) SetRefused(null);
         if (state.Status == HostStatus.Running && state.Model is { } model && Settings.LastModel != model.RelativePath)
         {
             UpdateSettings(Settings with { LastModel = model.RelativePath });

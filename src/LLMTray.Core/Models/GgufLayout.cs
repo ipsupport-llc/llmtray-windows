@@ -19,6 +19,9 @@ public sealed record GgufLayout(IReadOnlyDictionary<string, string> Templates, l
 
     const string TemplateKey = "tokenizer.chat_template";
 
+    /// <summary>Gaps between tensors are added up from this size on: hundreds of them hold as much as one large one.</summary>
+    const long CountedGap = 512;
+
     /// <summary>A gap this small is ordinary alignment; a program doesn't fit in it.</summary>
     const long SmallGap = 4096;
 
@@ -96,12 +99,14 @@ public sealed record GgufLayout(IReadOnlyDictionary<string, string> Templates, l
         if (data - header > SmallGap && !Zeros(stream, header, Math.Min(data, stream.Length))) hidden += data - header;
         // Between tensors there's only alignment, but the file says how much that is.
         ulong end = 0;
+        long between = 0;
         foreach (var (from, to) in ends.OrderBy(e => e.From))
         {
             var (gapStart, gapEnd) = (checked(data + (long)end), checked(data + (long)from));
-            if (gapEnd - gapStart > SmallGap && gapStart < stream.Length && !Zeros(stream, gapStart, Math.Min(gapEnd, stream.Length))) hidden += gapEnd - gapStart;
+            if (gapEnd - gapStart >= CountedGap && gapStart < stream.Length && !Zeros(stream, gapStart, Math.Min(gapEnd, stream.Length))) between += gapEnd - gapStart;
             end = Math.Max(end, to);
         }
+        if (between > SmallGap) hidden += between;
         // The last tensor's own padding is part of the tail here: it's zeros in an honest file.
         var tail = checked(data + (long)end);
         if (stream.Length > tail && !Zeros(stream, tail, stream.Length)) hidden += stream.Length - tail;

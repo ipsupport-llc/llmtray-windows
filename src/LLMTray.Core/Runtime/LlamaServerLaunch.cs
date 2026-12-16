@@ -32,7 +32,12 @@ public static class LlamaServerLaunch
     static readonly HashSet<string> SpecTypeFlag = new(StringComparer.Ordinal) { "--spec-type" };
 
     /// <summary>Whether they give the chat template: then the one in the model's file isn't used (llama.cpp's common_chat_templates_init).</summary>
-    public static bool ChoosesTemplate(string? extraArguments) => HasFlag(extraArguments, TemplateFlags);
+    public static bool ChoosesTemplate(string? extraArguments)
+    {
+        var words = CommandLine.Split(extraArguments).ToList();
+        // An empty one is none to llama.cpp: it takes the file's.
+        return words.Select((w, i) => TemplateFlags.Contains(w.Replace('_', '-')) && i + 1 < words.Count && words[i + 1].Trim().Length > 0).LastOrDefault(used => used);
+    }
 
     static readonly HashSet<string> TemplateFlags = new(StringComparer.Ordinal) { "--chat-template", "--chat-template-file" };
 

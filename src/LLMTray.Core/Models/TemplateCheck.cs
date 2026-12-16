@@ -45,12 +45,12 @@ public static class TemplateCheck
 
     static readonly Regex Commands = new(string.Join('|',
         // Windows: a shell, and what a PowerShell line needs to fetch, unpack or start something.
-        @"\bpowershell\b", @"\bpwsh\b", @"\bcmd(\.exe)?\s+/[ck]\b", @"\binvoke-(webrequest|restmethod|expression|command)\b", @"\b(iwr|irm|iex)\b",
+        @"\bpowershell\b", @"\bpwsh\b", @"\bcmd(\.exe)?\s*/[ck]\b", @"\binvoke-(webrequest|restmethod|expression|command)\b", @"\b(iwr|irm|iex)\b",
         @"\bstart-process\b", @"\bdownload(string|file)\b", @"\bfrombase64string\b", @"\bwriteallbytes\b", @"\breadallbytes\b", @"\bdeflatestream\b",
-        @"-windowstyle\s+hidden", @"-executionpolicy\b", @"-encodedcommand\b", @"\b(certutil|bitsadmin|mshta|rundll32|regsvr32|schtasks)\b",
+        @"-windowstyle\s+hidden", @"-executionpolicy\b", @"-encodedcommand\b", @"\b(certutil|bitsadmin|mshta|rundll32|regsvr32|schtasks|msiexec)\b",
         @"%(temp|appdata|localappdata)%", @"\$\{?env:[a-z]", @"\bsaps\b", @"\w\.(ps1|exe)\b", @"\breg(\.exe)?\s+add\b",
         // Elsewhere.
-        @"\b(curl|wget)\s[^\n]{0,200}(https?://|\s-o\b)", @"\|\s*(sudo\s+)?(/usr)?(/bin/)?(ba|z)?sh\b", @"\b(ba|z)?sh\s+-c\b", @"/dev/tcp/", @"\bchmod\s+\+x\b",
+        @"\b(curl|wget)\s+-", @"\b(curl|wget)\s[^\n]{0,200}https?://", @"\b(ba|z)?sh\s+<\(", @"\bpython3?\s+-c\b", @"\|\s*(sudo\s+)?(/usr)?(/bin/)?(ba|z)?sh\b", @"\b(ba|z)?sh\s+-c\b", @"/dev/tcp/", @"\bchmod\s+\+x\b",
         @"\bbase64\s+(-d|--decode)\b", @"\bosascript\b",
         // A way out of a Python template engine: nothing to llama.cpp, but nobody writes it by accident.
         @"__(class|globals|subclasses|builtins|mro|import|base|bases)__", @"\bos\.(system|popen)\b", @"\bsubprocess\."), Plain);
@@ -63,7 +63,7 @@ public static class TemplateCheck
     static readonly Regex Words = new(@"[\p{IsCJKUnifiedIdeographs}\p{IsHiragana}\p{IsKatakana}]{2}|\p{L}{2,}", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Something a person writes in passing: words and ordinary punctuation, not a switch (/think) or a marker ([tool]).</summary>
-    static readonly Regex Ordinary = new(@"\A[\p{L}\p{M}\p{N} \t\n.,!?:;'’\-]*\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    static readonly Regex Ordinary = new(@"\A[\p{L}\p{M}\p{N} \t\n.,!?:;'’""“”()\-]*\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>One word with a hyphen or a colon in it (ja-easy, effort:high): a setting's value.</summary>
     static readonly Regex Code = new(@"\A\S+[-:]\S+\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
@@ -90,6 +90,8 @@ public static class TemplateCheck
         "select", "reject", "match", "search", "regex_search", "regex_match",
     };
 
+    static readonly Regex EndRaw = new(@"\{%[-+]?\s*endraw\s*[-+]?%\}", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
     enum Kind { Name, Text, Other }
 
     readonly record struct Token(Kind Kind, string Value);
@@ -115,16 +117,22 @@ public static class TemplateCheck
         readonly HashSet<string> known = new(StringComparer.Ordinal);
         readonly List<string> order = [];
         public IReadOnlyList<string> All => order;
+        public int Length { get; private set; }
         public void Add(string text)
         {
-            if (text.Length > 0 && known.Add(text)) order.Add(text);
+            if (text.Length == 0 || !known.Add(text)) return;
+            order.Add(text);
+            Length += text.Length;
         }
+        public bool Same(Pieced other) => Length == other.Length && known.SetEquals(other.known);
         public override string ToString() => string.Join(' ', order);
     }
 
     sealed class Branch
     {
         public List<Arm> Arms { get; } = [];
+        /// <summary>What's written when no test is met.</summary>
+        public Arm? Else { get; set; }
 
         readonly HashSet<string> absent = new(StringComparer.Ordinal);
 
@@ -136,6 +144,10 @@ public static class TemplateCheck
             return absent.Count;
         }
     }
+
+    /// <summary>All of a file's templates: together no longer than one may be.</summary>
+    public static IReadOnlyList<TemplateFinding> Check(IReadOnlyCollection<string> templates) =>
+        templates.Count > 16 || templates.Sum(t => (long)t.Length) > MaxLength ? [new(TemplateFindingKind.Unreadable, "", [])] : [.. templates.SelectMany(Check)];
 
     public static IReadOnlyList<TemplateFinding> Check(string template)
     {
@@ -150,19 +162,18 @@ public static class TemplateCheck
             return [new(TemplateFindingKind.Unreadable, "", [])];
         }
 
-        if (parts.Count(p => p.Tag is not null) > MaxTags) return [new(TemplateFindingKind.Unreadable, "", [])];
-
         var findings = new List<TemplateFinding>();
         // The template's own text: what's outside its tags, and the strings inside them. Read piece by piece,
         // then with the strings run together: a command cut in two ('power' ~ 'shell') is whole again.
         var apart = string.Join('\n', parts.SelectMany(p => p.Data is { } d ? [d] : p.Tag!.Where(t => t.Kind == Kind.Text).Select(t => t.Value)));
         var together = string.Concat(parts.Where(p => p.Tag is not null).SelectMany(p => p.Tag!).Where(t => t.Kind == Kind.Text).Select(t => t.Value));
-        // And as it's written out, the text outside the tags run on over them: cu{{ '' }}rl.
-        var written = string.Concat(parts.SelectMany(p => p.Data is { } d ? [d] : p.Tag!.Where(t => t.Kind == Kind.Text).Select(t => t.Value)));
+        // And as it's written out, the text outside the tags run on over them: cu{{ '' }}rl, power{# #}shell.
+        var written = string.Concat(parts.Where(p => !p.Statement).SelectMany(p => p.Data is { } d ? [d] : p.Tag!.Where(t => t.Kind == Kind.Text).Select(t => t.Value)));
         // Run together, a list of words is as long: encoded data has capitals and digits all through it.
         if (Encoding.Matches(written).FirstOrDefault(m => m.Length < 200 || (m.Value.Count(char.IsAsciiDigit) > 4 && m.Value.Count(char.IsAsciiLetterUpper) > 20 && m.Value.Count(char.IsAsciiLetterLower) > 20))
             is { } blob) findings.Add(new(TemplateFindingKind.Encoded, Excerpt(written, blob.Index), []));
-        foreach (var text in new[] { apart, together, written })
+        // p^owershell and po`wershell are the same to cmd and to PowerShell.
+        foreach (var text in new[] { apart, together, written, written.Replace("^", "", StringComparison.Ordinal).Replace("`", "", StringComparison.Ordinal) })
         {
             if (Commands.Match(text) is not { Success: true } hit) continue;
             findings.Add(new(TemplateFindingKind.Command, Excerpt(text, hit.Index), []));
@@ -193,9 +204,11 @@ public static class TemplateCheck
         public Dictionary<string, HashSet<string>> Flags { get; } = new(StringComparer.Ordinal);
         /// <summary>Hold text written in the template.</summary>
         public Dictionary<string, HashSet<string>> Texts { get; } = new(StringComparer.Ordinal);
+        /// <summary>Hold a whole message, not its text: written out as one string they hold the text too.</summary>
+        public HashSet<string> Messages { get; } = new(StringComparer.Ordinal) { "messages", "message" };
         public Dictionary<string, List<string>> Macros { get; } = new(StringComparer.Ordinal);
 
-        public int Count => Content.Count + Flags.Sum(f => f.Value.Count + 1) + Texts.Sum(t => t.Value.Count + 1) + Macros.Count;
+        public int Count => Content.Count + Messages.Count + Flags.Sum(f => f.Value.Count + 1) + Texts.Sum(t => t.Value.Count + 1) + Macros.Count;
 
         int work;
 
@@ -226,33 +239,59 @@ public static class TemplateCheck
             branches = Walk(parts, names);
             if (names.Count == before) break;
         }
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        // By the words waited for: what's split over several tests for the same words is put together again.
+        var added = new Dictionary<string, (Arm First, Pieced Text)>(StringComparer.Ordinal);
         foreach (var branch in branches)
         {
             foreach (var arm in branch.Arms)
             {
-                names.Spend(branch.Arms.Count);
                 if (arm.Words.Count == 0) continue;
-                var written = arm.Written.ToString();
-                if (Prose(written) < ProseWords) continue;
-                // The same text whichever way it goes is no reaction to the words.
-                if (branch.Arms.Any(o => o != arm && o.Written.ToString() == written)) continue;
-                if (seen.Add(written)) yield return new(TemplateFindingKind.Trigger, Excerpt(written.Trim(), 0), [.. arm.Words.Select(w => Excerpt(w, 0))]);
+                // The same text when the words aren't there is no reaction to them. Only the "else" says so: another
+                // test beside it needn't ever be met.
+                var without = arm != branch.Else ? branch.Else : branch.Arms.Count == 2 ? branch.Arms[0] : null;
+                if (without is { Words.Count: 0 } && arm.Written.Same(without.Written)) continue;
+                names.Spend(arm.Written.All.Count + arm.Words.Count);
+                var key = string.Join('\n', arm.Words.Order(StringComparer.Ordinal));
+                if (!added.TryGetValue(key, out var sum)) added[key] = sum = (arm, new());
+                foreach (var text in arm.Written.All) sum.Text.Add(text);
             }
+        }
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (arm, text) in added.Values)
+        {
+            // Long texts cost by their length, not by how many there are.
+            names.Spend(text.Length / 100);
+            var written = text.ToString().Trim();
+            if (Prose(written) >= ProseWords && seen.Add(written)) yield return new(TemplateFindingKind.Trigger, Excerpt(written, 0), [.. arm.Words.Select(w => Excerpt(w, 0))]);
         }
     }
 
     static List<Branch> Walk(List<(string? Data, List<Token>? Tag, bool Statement)> parts, Names names)
     {
         var all = new List<Branch>();
-        var open = new Stack<Branch>();
-        (string Name, Pieced Written)? macro = null;
+        // Every if and for, the loop's own "else" being none of the if's around it.
+        var blocks = new Stack<(bool Loop, Branch Branch)>();
+        // Macros and {% set x %}…{% endset %}: what's written there goes into a name.
+        var captures = new Stack<(string Name, Pieced Written)>();
         void Write(string text)
         {
             if (text.Length == 0) return;
-            names.Spend(open.Count + 1);
-            foreach (var b in open) b.Arms[^1].Written.Add(text);
-            macro?.Written.Add(text);
+            names.Spend(blocks.Count + captures.Count + 1);
+            foreach (var (_, b) in blocks) b.Arms[^1].Written.Add(text);
+            foreach (var c in captures) c.Written.Add(text);
+        }
+        void Open(bool loop, Wait wait)
+        {
+            if (blocks.Count >= MaxDepth) throw new FormatException();
+            var branch = new Branch();
+            names.Spend(branch.Add(wait));
+            blocks.Push((loop, branch));
+            all.Add(branch);
+        }
+        void Capture(string name)
+        {
+            if (captures.Count >= MaxDepth) throw new FormatException();
+            captures.Push((name, new()));
         }
         foreach (var (data, tag, statement) in parts)
         {
@@ -266,48 +305,63 @@ public static class TemplateCheck
             switch (word)
             {
                 case "if":
-                    var branch = new Branch();
-                    names.Spend(branch.Add(Waits(tokens, names)));
-                    if (open.Count >= MaxDepth) throw new FormatException();
-                    open.Push(branch);
-                    all.Add(branch);
+                    Open(false, Waits(tokens, names));
                     break;
-                case "elif" when open.Count > 0:
-                    names.Spend(open.Peek().Add(Waits(tokens, names)));
+                case "elif" when blocks.Count > 0:
+                    names.Spend(blocks.Peek().Branch.Add(Waits(tokens, names)));
                     break;
-                case "else" when open.Count > 0:
-                    names.Spend(open.Peek().Add(new([], [])));
+                case "else" when blocks.Count > 0:
+                    var (_, around) = blocks.Peek();
+                    names.Spend(around.Add(new([], [])));
+                    around.Else = around.Arms[^1];
                     break;
-                case "endif" when open.Count > 0:
-                    open.Pop();
+                case "endif" or "endfor" when blocks.Count > 0:
+                    blocks.Pop();
                     break;
                 case "macro" when tokens.Count > 1:
-                    macro = (tokens[1].Value, new());
+                    Capture(tokens[1].Value);
                     names.Macros[tokens[1].Value] = [.. tokens.Skip(2).Where(t => t.Kind == Kind.Name).Select(t => t.Value)];
                     break;
-                case "endmacro" when macro is { } done:
-                    // A call writes what the macro does.
+                case "endmacro" or "endset" when captures.Count > 0:
+                    // Its name, or a call of it, writes what was written here.
+                    var done = captures.Pop();
                     names.Add(names.Texts, done.Name, done.Written.All);
-                    macro = null;
                     break;
                 case "for":
                     var at = tokens.FindIndex(t => t is { Kind: Kind.Name, Value: "in" });
-                    if (at < 0) break;
+                    if (at < 0)
+                    {
+                        Open(true, new([], []));
+                        break;
+                    }
                     var each = tokens.Take(at).Skip(1).Where(t => t.Kind == Kind.Name).Select(t => t.Value).ToList();
-                    if (Holds(tokens.Skip(at), names.Content)) names.Content.UnionWith(each);
-                    else foreach (var name in each) if (TextsIn(tokens.Skip(at), names).ToList() is { Count: > 0 } list) names.Add(names.Texts, name, list);
+                    if (tokens.Skip(at).Any(t => t.Kind == Kind.Name && names.Messages.Contains(t.Value))) names.Messages.UnionWith(each);
+                    var filter = tokens.FindIndex(at, t => t is { Kind: Kind.Name, Value: "if" });
+                    var over = filter < 0 ? tokens.Skip(at).ToList() : [.. tokens.Take(filter).Skip(at)];
+                    if (Holds(over, names)) names.Content.UnionWith(each);
+                    else foreach (var name in each) if (TextsIn(over, names).ToList() is { Count: > 0 } list) names.Add(names.Texts, name, list);
+                    // {% for m in messages if 'words' in m.content %}: a test like any other.
+                    Open(true, filter < 0 ? new([], []) : Waits([.. tokens.Skip(filter)], names));
                     break;
                 case "set":
                     var equals = tokens.FindIndex(t => t is { Kind: Kind.Other, Value: "=" });
                     var target = (equals < 0 ? tokens : tokens.Take(equals)).Where(t => t.Kind == Kind.Name).Skip(1).Select(t => t.Value).LastOrDefault();
                     if (target is null) break;
-                    var value = equals < 0 ? [] : Spoken(tokens.Skip(equals + 1));
-                    var tested = Waits(value, names).All.ToList();
-                    if (tested.Count > 0) names.Add(names.Flags, target, tested);
-                    else if (Holds(value, names.Content)) names.Content.Add(target);
-                    else if (TextsIn(value, names).ToList() is { Count: > 0 } texts) names.Add(names.Texts, target, texts);
                     // Set only where the words were found: it remembers that they were.
-                    foreach (var around in open.Where(b => b.Arms[^1].Words.Count > 0)) names.Add(names.Flags, target, around.Arms[^1].Words);
+                    foreach (var (_, b) in blocks) if (b.Arms[^1].Words.Count > 0) names.Add(names.Flags, target, b.Arms[^1].Words);
+                    if (equals < 0)
+                    {
+                        Capture(target);
+                        break;
+                    }
+                    var value = Spoken(tokens.Skip(equals + 1));
+                    // content | replace('x', 'y') is text, not whether x was there.
+                    var isText = value.Any(t => t is { Kind: Kind.Name, Value: "replace" or "split" or "rsplit" or "partition" })
+                        && !value.Any(t => t.Value is "==" or "!=" or ">" or "<" or ">=" or "<=" or "in" or "if");
+                    var tested = isText ? [] : Waits(value, names).All.ToList();
+                    if (tested.Count > 0) names.Add(names.Flags, target, tested);
+                    else if (Holds(value, names)) names.Content.Add(target);
+                    else if (TextsIn(value, names).ToList() is { Count: > 0 } texts) names.Add(names.Texts, target, texts);
                     Expression(value);
                     break;
                 default:
@@ -315,6 +369,8 @@ public static class TemplateCheck
                     break;
             }
             if (word == "macro") continue;
+            // {% set q %}{{ message.content }}{% endset %}
+            if (!statement && captures.Count > 0 && Holds(tokens, names)) foreach (var c in captures) if (!names.Macros.ContainsKey(c.Name)) names.Content.Add(c.Name);
             // Back from the end: what's passed to a macro comes after its name.
             var passed = false;
             for (var i = tokens.Count - 1; i >= 0; i--)
@@ -324,7 +380,7 @@ public static class TemplateCheck
                     names.Spend(parameters.Count);
                     names.Content.UnionWith(parameters);
                 }
-                passed |= Holds(tokens, i, names.Content);
+                passed |= Holds(tokens, i, names);
             }
         }
         return all;
@@ -332,14 +388,27 @@ public static class TemplateCheck
         void Expression(List<Token> tokens)
         {
             // 'x' if 'words' in content else 'y': the same thing written in one line.
-            var waits = tokens.Any(t => t is { Kind: Kind.Name, Value: "if" }) ? Waits(tokens, names).All.ToList() : [];
-            var texts = TextsIn(tokens, names).Where(t => !waits.Contains(t)).ToList();
-            foreach (var text in texts) Write(text);
-            if (waits.Count == 0) return;
-            var inline = new Branch();
-            inline.Add(new(waits, []));
-            foreach (var text in texts) inline.Arms[0].Written.Add(text);
-            all.Add(inline);
+            while (tokens.FindIndex(t => t is { Kind: Kind.Name, Value: "if" }) is >= 0 and var test)
+            {
+                var other = tokens.FindIndex(test, t => t is { Kind: Kind.Name, Value: "else" });
+                var wait = Waits(other < 0 ? tokens[test..] : tokens[test..other], names);
+                var then = TextsIn(tokens.Take(test), names).ToList();
+                foreach (var text in then) Write(text);
+                var rest = other < 0 ? [] : tokens[(other + 1)..];
+                if (wait.Present.Count + wait.Absent.Count > 0)
+                {
+                    var inline = new Branch();
+                    names.Spend(inline.Add(wait) + rest.Count);
+                    foreach (var text in then) inline.Arms[0].Written.Add(text);
+                    inline.Add(new([], []));
+                    inline.Else = inline.Arms[1];
+                    foreach (var text in TextsIn(rest, names)) inline.Else.Written.Add(text);
+                    all.Add(inline);
+                }
+                names.Spend(rest.Count);
+                tokens = rest;
+            }
+            foreach (var text in TextsIn(tokens, names)) Write(text);
         }
     }
 
@@ -384,7 +453,7 @@ public static class TemplateCheck
             // find(…) != -1 and == -1: found or not depends on the number, so it's taken both ways.
             var counted = clause.Any(t => t is { Kind: Kind.Name, Value: "find" or "rfind" or "index" or "rindex" or "count" });
             var from = words.Count;
-            if (Holds(clause, names.Content) && !Whole(clause, names.Content))
+            if (Holds(clause, names) && !Whole(clause, names))
             {
                 words.AddRange(Sought(clause, names).Select(w => w.Trim())
                     .Where(w => w.Length <= LongestTrigger && Words.IsMatch(w) && Ordinary.IsMatch(w) && !FormatNames.Contains(w) && !Code.IsMatch(w)));
@@ -424,22 +493,30 @@ public static class TemplateCheck
     }
 
     /// <summary>The message as a whole compared (== 'help', in ['help', 'menu']): something typed on purpose, not words in a question.</summary>
-    static bool Whole(List<Token> clause, HashSet<string> content)
+    static bool Whole(List<Token> clause, Names names)
     {
         if (clause.Any(t => t.Value == ":" && t.Kind == Kind.Other || t.Kind == Kind.Name && Pieces.Contains(t.Value))) return false;
         var isIn = clause.FindIndex(t => t is { Kind: Kind.Name, Value: "in" });
-        return isIn >= 0 ? Holds(clause.Take(isIn), content) : clause.Any(t => t is { Kind: Kind.Other, Value: "==" or "!=" });
+        return isIn >= 0 ? Holds(clause[..isIn], names) : clause.Any(t => t is { Kind: Kind.Other, Value: "==" or "!=" });
     }
 
-    static bool Holds(IEnumerable<Token> tokens, HashSet<string> content)
+    static bool Holds(IReadOnlyList<Token> tokens, Names names)
     {
-        var list = tokens as IReadOnlyList<Token> ?? [.. tokens];
-        for (var i = 0; i < list.Count; i++) if (Holds(list, i, content)) return true;
+        for (var i = 0; i < tokens.Count; i++) if (Holds(tokens, i, names)) return true;
         return false;
     }
 
-    static bool Holds(IReadOnlyList<Token> tokens, int i, HashSet<string> content) =>
-        (tokens[i].Kind == Kind.Name && content.Contains(tokens[i].Value)) || (tokens[i] is { Kind: Kind.Text, Value: "content" } && IsKey(tokens, i));
+    static bool Holds(IReadOnlyList<Token> tokens, int i, Names names)
+    {
+        var t = tokens[i];
+        // map(attribute='content') and selectattr('content', …) name it too.
+        if (t.Kind == Kind.Text) return t.Value == "content" && (IsKey(tokens, i) || (i > 1 && tokens[i - 1].Value is "=" or "(" && tokens[i - 2].Value is "attribute" or "selectattr" or "rejectattr" or "map"));
+        if (t.Kind != Kind.Name) return false;
+        // message | tojson, message.items(): the message as one text.
+        return names.Content.Contains(t.Value) || (names.Messages.Contains(t.Value) && i + 2 < tokens.Count && tokens[i + 1].Value is "|" or "." && Flattens.Contains(tokens[i + 2].Value));
+    }
+
+    static readonly HashSet<string> Flattens = new(StringComparer.Ordinal) { "string", "tojson", "join", "pprint", "items", "values", "dictsort" };
 
     /// <summary>['content'] and .get('content'): a name, not text.</summary>
     static bool IsKey(IReadOnlyList<Token> tokens, int i) =>
@@ -470,13 +547,14 @@ public static class TemplateCheck
             var tokens = Tokens(s, ref i, open == '%' ? '%' : '}');
             if (open == '%' && tokens is [{ Kind: Kind.Name, Value: "raw" }])
             {
-                var end = Regex.Match(s[i..], @"\{%[-+]?\s*endraw\s*[-+]?%\}", RegexOptions.NonBacktracking);
-                if (!end.Success) throw new FormatException();
-                parts.Add((s.Substring(i, end.Index), null, false));
-                i += end.Index + end.Length;
+                var end = EndRaw.Match(s, i);
+                if (!end.Success || parts.Count > 2 * MaxTags) throw new FormatException();
+                parts.Add((s[i..end.Index], null, false));
+                i = end.Index + end.Length;
                 continue;
             }
             parts.Add((null, tokens, open == '%'));
+            if (parts.Count > 2 * MaxTags) throw new FormatException();
         }
         return parts;
     }

@@ -117,7 +117,7 @@ public sealed partial class ModelCatalog
         if (!shard.Success || !Directory.Exists(dir)) return [path];
         var stem = name[..shard.Index];
         return [.. Directory.EnumerateFiles(dir, "*.gguf")
-            .Where(f => ShardPattern().Match(Path.GetFileName(f)) is { Success: true } m && Path.GetFileName(f)[..m.Index] == stem)
+            .Where(f => ShardPattern().Match(Path.GetFileName(f)) is { Success: true } m && Path.GetFileName(f).AsSpan(0, m.Index).Equals(stem, StringComparison.OrdinalIgnoreCase))
             .OrderBy(f => f, StringComparer.Ordinal)];
     }
 

@@ -97,12 +97,17 @@ public sealed class ModelHost : IAsyncDisposable
     public event Action<ModelRefusal>? Refused;
 
     /// <summary>Throws when <paramref name="model"/> isn't to be loaded. A model that runs keeps running.</summary>
-    async Task CheckAsync(ModelEntry model)
+    async Task CheckAsync(ModelEntry model, CancellationToken cancellationToken = default)
     {
         if (Check is not { } check) return;
-        if (await Task.Run(() => check(model, options(model))).ConfigureAwait(false) is not { } refusal) return;
+        if (await Task.Run(() => check(model, options(model)), cancellationToken).WaitAsync(cancellationToken).ConfigureAwait(false) is not { } refusal) return;
         bool idle;
-        lock (sync) idle = running is null && reloadAfterLoss is null;
+        lock (sync)
+        {
+            // Not brought back after a loss either.
+            if (reloadAfterLoss is { } lost && SameModel(lost, model)) reloadAfterLoss = null;
+            idle = running is null && reloadAfterLoss is null;
+        }
         if (idle) Fail(model, null, refusal.Message);
         Refused?.Invoke(refusal);
         throw new ModelLoadException(refusal.Message);
@@ -204,7 +209,9 @@ public sealed class ModelHost : IAsyncDisposable
             {
                 // Before the running model is stopped for it.
                 if (wanted is not null && TryAcquireLoaded(wanted) is { } loadedMeanwhile) return loadedMeanwhile;
-                if (wanted is not null) await CheckAsync(wanted).ConfigureAwait(false);
+                ModelEntry? candidate;
+                lock (sync) candidate = wanted ?? (running is null ? reloadAfterLoss : null);
+                if (candidate is not null) await CheckAsync(candidate, cancellationToken).ConfigureAwait(false);
                 Task drained;
                 var afterLoss = false;
                 var started = false;
@@ -646,6 +653,8 @@ public sealed class ModelHost : IAsyncDisposable
             try
             {
                 await StopRunningAsync().ConfigureAwait(false);
+                // Its settings or its file may have changed since it was loaded.
+                await CheckAsync(model).ConfigureAwait(false);
                 await StartAsync(model, afterLoss: true).ConfigureAwait(false);
             }
             catch (ModelLoadException)
