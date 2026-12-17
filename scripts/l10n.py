@@ -31,7 +31,7 @@ import urllib.request
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SOURCES = ROOT / "src" / "LLMTray.App"
 L10N = ROOT / "l10n"
-DEFAULT_MODEL = "gpt-5-mini"
+DEFAULT_MODEL = "gpt-5.4"
 
 CALL = re.compile(r'\bL\.(?:T|F)\(\s*"((?:[^"\\]|\\.)*)"')
 
@@ -338,8 +338,8 @@ def cmd_missing(a):
 def openai(messages, model, key):
     body = {"model": model, "messages": messages, "response_format": {"type": "json_object"}}
     if model.startswith("gpt-5"):
-        # Hidden reasoning is billed as output: UI strings need none.
-        body["reasoning_effort"] = os.environ.get("OPENAI_REASONING_EFFORT", "minimal")
+        # Hidden reasoning is billed as output: UI strings need little.
+        body["reasoning_effort"] = os.environ.get("OPENAI_REASONING_EFFORT", "low")
     req = urllib.request.Request(
         "https://api.openai.com/v1/chat/completions",
         data=json.dumps(body).encode(),

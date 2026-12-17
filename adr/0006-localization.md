@@ -22,7 +22,7 @@ automatically.
   touches the app, the translations or the script, and once a day:
   - it moves `l10n/mac.json` to the Mac app's newest commit;
   - it machine-translates what each language lacks with OpenAI (secret
-    `OPENAI_API_KEY`; `gpt-5-mini` with minimal reasoning, batches of 100,
+    `OPENAI_API_KEY`; `gpt-5.4` with low reasoning, batches of 100,
     as the Mac app learned to);
   - it proposes the result as a PR from `translations/auto` and starts CI
     on it.
