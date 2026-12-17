@@ -304,7 +304,12 @@ public partial class App : Application
         var runtimeRoot = RuntimeRoot;
         // The model as the folder has it now: a drafter downloaded since it was listed counts (adr/0029).
         Host = new ModelHost(launcher, () => LlamaRuntime.Find(runtimeRoot), m => Profiles.ResolvedFor(m.FullPath).OptionsFor(Fresh(m)),
-            Path.Combine(DataFolder, "logs"), deviceChoice: () => Settings.RunOn);
+            Path.Combine(DataFolder, "logs"), deviceChoice: () => Settings.RunOn)
+        {
+            // adr/0030: data hidden in a model's files, commands or hidden instructions in its chat template.
+            Check = new ModelCheck(hash => Settings.AllowedTemplates?.Contains(hash) == true).Check,
+        };
+        Host.Refused += r => dispatcher.TryEnqueue(() => OnRefused(r));
         // The state is read again when the UI thread gets to it: events from
         // different threads can arrive out of order.
         Host.StateChanged += _ => dispatcher.TryEnqueue(() => OnHostChanged(Host.State));
@@ -407,7 +412,8 @@ public partial class App : Application
 
         if (Settings.LoadLastModelOnStart && Settings.LastModel is { } last && Library.Current.Resolve(last) is { } model)
         {
-            await LoadAsync(model);
+            // Nobody pressed anything: at sign-in no window opens for it, the chat shows the notice.
+            await LoadAsync(model, ask: false);
         }
     }
 
@@ -557,17 +563,79 @@ public partial class App : Application
         log.Activate();
     }
 
-    public async Task LoadAsync(ModelEntry model)
+    /// <summary>The last model that wasn't loaded for what's in its files (adr/0030), until it's answered: the windows' notice.</summary>
+    public ModelRefusal? Refused { get; private set; }
+    public event Action? RefusedChanged;
+
+    void OnRefused(ModelRefusal refusal) => SetRefused(refusal);
+
+    /// <summary>Opens the question for what was asked for in the app. A request from outside gets the reason as its
+    /// answer and the windows show the notice: it can't put a dialog in front of another one.</summary>
+    void AskByHand()
+    {
+        // From the tray menu with no window open: there'd be nothing to see.
+        if (chatWindow?.AppWindow.IsVisible != true && window?.AppWindow.IsVisible != true) ShowChat();
+        if (chatWindow is { } chat && chat.AppWindow.IsVisible && (chat.IsForeground || window?.AppWindow.IsVisible != true)) _ = AskInAsync(chat.Content);
+        else if (window is { } settings && settings.AppWindow.IsVisible) _ = AskInAsync(settings.Content);
+    }
+
+    async Task AskInAsync(UIElement content)
+    {
+        // A window just made has no root for a dialog until it's drawn. Not for ever: the notice is there too.
+        for (var i = 0; i < 50 && content.XamlRoot is null; i++) await Task.Delay(100);
+        if (content.XamlRoot is { } root) await AskAboutRefusedAsync(root);
+    }
+
+    void SetRefused(ModelRefusal? refusal)
+    {
+        Refused = refusal;
+        RefusedChanged?.Invoke();
+    }
+
+    public void DismissRefused() => SetRefused(null);
+
+    public async Task AskAboutRefusedAsync(XamlRoot root)
+    {
+        if (Refused is not { } refusal) return;
+        bool load;
+        try
+        {
+            load = await ModelQuestion.AskAsync(root, refusal);
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            // Another dialog is open in that window: the notice stays, with its button.
+            return;
+        }
+        if (Refused == refusal) SetRefused(null);
+        if (!load || refusal.TemplateHash is not { } hash) return;
+        UpdateSettings(Settings with { AllowedTemplates = [.. (Settings.AllowedTemplates ?? []).Where(h => h != hash), hash] });
+        // Refused at a restart: it still runs, with its old settings.
+        if (Host.State is { Status: HostStatus.Running, Model: { } still } && still.FullPath == refusal.Model.FullPath) await RestartAsync();
+        else await LoadAsync(refusal.Model);
+    }
+
+    /// <summary>Loads a model the user asked for. Gives why it wasn't loaded, or null.</summary>
+    public async Task<string?> LoadAsync(ModelEntry model, bool ask = true)
     {
         try
         {
             await Host.LoadAsync(model);
+            return null;
         }
-        catch (ModelLoadException)
+        catch (ModelLoadException e)
         {
-            // The host's state carries the message; the window shows it.
+            // The host's state carries the message, unless another model runs on.
+            if (ask) AskIfRefused(model);
+            return e.Message;
         }
     }
+
+    /// <summary>The refusal was posted to this thread before the exception came back to it.</summary>
+    void AskIfRefused(ModelEntry model) => dispatcher?.TryEnqueue(() =>
+    {
+        if (Refused?.Model.FullPath == model.FullPath) AskByHand();
+    });
 
     public Task StopAsync() => Host.StopAsync();
 
@@ -631,6 +699,7 @@ public partial class App : Application
         catch (ModelLoadException)
         {
             // The host's state carries the message; the window shows it.
+            AskIfRefused(model);
         }
     }
 
@@ -730,6 +799,8 @@ public partial class App : Application
     void OnHostChanged(HostState state)
     {
         if (state.Status is HostStatus.Loading or HostStatus.Running && state.Model is { } loading) FetchDraft(loading);
+        // It was begun, so it passed: its settings or its file changed. (One refused at a restart runs on.)
+        if (state.Status == HostStatus.Loading && Refused is { } refused && state.Model?.FullPath == refused.Model.FullPath) SetRefused(null);
         if (state.Status == HostStatus.Running && state.Model is { } model && Settings.LastModel != model.RelativePath)
         {
             UpdateSettings(Settings with { LastModel = model.RelativePath });

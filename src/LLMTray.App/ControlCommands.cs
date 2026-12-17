@@ -130,15 +130,11 @@ sealed class ControlCommands(App app, Microsoft.UI.Dispatching.DispatcherQueue u
         if (wanted is null) return ControlProtocol.Error("which model? llmtray models lists them");
         if (catalog.Resolve(wanted) is not ModelEntry model) return ControlProtocol.Error($"no model {wanted} in {app.ModelsFolder}");
         await emit(ControlProtocol.Event("state", new JsonObject { ["state"] = "loading", ["text"] = $"Loading {model.Name}…" }));
-        await OnUi(async () =>
-        {
-            await app.LoadAsync(model);
-            return true;
-        }).WaitAsync(ct);
+        var refused = await OnUi(() => app.LoadAsync(model, ask: false)).WaitAsync(ct);
         var s = app.Host.State;
         return s.Status == HostStatus.Running && s.Model?.FullPath == model.FullPath
             ? ControlProtocol.Done(new JsonObject { ["state"] = "running", ["model"] = model.Name, ["api"] = AppInfo.ApiBaseUrl, ["text"] = $"Running {model.Name} at {AppInfo.ApiBaseUrl}" })
-            : ControlProtocol.Error(s.Message ?? $"{model.Name} didn't load");
+            : ControlProtocol.Error(refused ?? s.Message ?? $"{model.Name} didn't load");
     }
 
     async Task<JsonObject> StopAsync()

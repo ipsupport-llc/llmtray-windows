@@ -14,6 +14,9 @@ public sealed record AppSettings
 
     public bool LoadLastModelOnStart { get; init; } = true;
 
+    /// <summary>Chat templates the user chose to load anyway (adr/0030), by their SHA-256: not asked about again.</summary>
+    public IReadOnlyList<string>? AllowedTemplates { get; init; }
+
     /// <summary>Where each window was ("chat", "settings"): it opens there again.</summary>
     public IReadOnlyDictionary<string, WindowPlace>? WindowPlaces { get; init; }
 

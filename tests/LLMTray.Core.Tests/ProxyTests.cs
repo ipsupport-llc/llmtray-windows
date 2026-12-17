@@ -300,6 +300,46 @@ public sealed class ProxyTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task ARefusedModelIsntStartedAndTheRunningOneStays()
+    {
+        await using var counting = new FakeLauncher();
+        var refuse = true;
+        await using var h = new ModelHost(counting, () => [new LlamaBackend("cpu", "cpu")], _ => new ServerOptions(), Path.Combine(root, "logs-refused"))
+        {
+            Check = (m, _) => refuse && m == catalog.Models[1] ? new ModelRefusal(m, "not this one", null, 0, [], "hash") : null,
+        };
+        var raised = new List<ModelRefusal>();
+        h.Refused += raised.Add;
+
+        // Nothing runs: the status says why.
+        var e = await Assert.ThrowsAsync<ModelLoadException>(() => h.LoadAsync(catalog.Models[1]));
+        Assert.Equal("not this one", e.Message);
+        Assert.Equal((HostStatus.Failed, "not this one"), (h.State.Status, h.State.Message));
+        Assert.Equal(0, counting.Starts);
+
+        // Another model runs: it isn't stopped for one that won't load.
+        await h.LoadAsync(catalog.Models[0]);
+        await Assert.ThrowsAsync<ModelLoadException>(() => h.LoadAsync(catalog.Models[1]));
+        Assert.Equal((HostStatus.Running, catalog.Models[0]), (h.State.Status, h.State.Model));
+        Assert.Equal(1, counting.Starts);
+        Assert.Equal(2, raised.Count);
+
+        // Allowed: the next load goes through, and a restart that's refused leaves it running.
+        refuse = false;
+        await h.LoadAsync(catalog.Models[1]);
+        refuse = true;
+        await Assert.ThrowsAsync<ModelLoadException>(() => h.RestartAsync(catalog.Models[1]));
+        Assert.Equal(HostStatus.Running, h.State.Status);
+
+        // Its server dies: not brought back past the check.
+        var starts = counting.Starts;
+        counting.KillAll(exitCode: 3);
+        for (var i = 0; i < 100 && h.State.Status != HostStatus.Failed; i++) await Task.Delay(50);
+        Assert.Equal((HostStatus.Failed, "not this one"), (h.State.Status, h.State.Message));
+        Assert.Equal(starts, counting.Starts);
+    }
+
+    [Fact]
     public async Task SkipsAGpuBackendThatSeesNoGpu()
     {
         await using var counting = new FakeLauncher();
