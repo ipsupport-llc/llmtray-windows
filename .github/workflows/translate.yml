@@ -6,7 +6,7 @@ name: Translate
 #   newest commit, so text both apps share is translated once, there;
 # - the Windows-only text a language lacks is machine-translated with
 #   OpenAI (secret OPENAI_API_KEY; model from repo variable OPENAI_MODEL,
-#   default gpt-5-mini with minimal reasoning) into l10n/<lang>.json;
+#   default gpt-5.4 with low reasoning) into l10n/<lang>.json;
 # - the result is one pull request from the translations/auto branch, with
 #   CI started on it.
 # Existing translations are never overwritten: a native speaker's fix sticks.
