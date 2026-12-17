@@ -270,7 +270,7 @@
  "Other apps reach your models through an OpenAI-compatible API on this PC.": "其他应用通过此电脑上的 OpenAI 兼容 API 访问你的模型。",
  "Other devices on your network can use the API with the key. Plain HTTP: the key and the chats cross the network unencrypted, so only on networks you trust. Windows Firewall asks once: allow private networks only.": "您网络上的其他设备可以使用带密钥的 API。使用明文 HTTP 时：密钥和对话在网络中以未加密形式传输，因此仅在您信任的网络上使用。Windows 防火墙会询问一次：仅允许专用网络。",
  "Our models": "我们的模型",
- "PDFs with tables, charts and formulas, laid out on this PC.": "包含表格、图表和公式的 PDF，均保存在此电脑上。",
+ "PDFs with tables, charts and formulas, laid out on this PC.": "包含表格、图表和公式的 PDF，均在此电脑上生成。",
  "Parts: {0}": "部分：{0}",
  "Paste it into the client as its API key (OPENAI_API_KEY, ANTHROPIC_API_KEY…). Kept encrypted for your Windows account.": "将其粘贴到客户端作为其 API 密钥（如 OPENAI_API_KEY、ANTHROPIC_API_KEY…）。为您的 Windows 帐户加密保存。",
  "Period": "周期",
