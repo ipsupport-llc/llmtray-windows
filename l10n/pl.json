@@ -270,7 +270,7 @@
  "Other apps reach your models through an OpenAI-compatible API on this PC.": "Inne aplikacje uzyskują dostęp do twoich modeli przez zgodne z OpenAI API na tym komputerze.",
  "Other devices on your network can use the API with the key. Plain HTTP: the key and the chats cross the network unencrypted, so only on networks you trust. Windows Firewall asks once: allow private networks only.": "Inne urządzenia w Twojej sieci mogą korzystać z API przy użyciu klucza. Zwykły HTTP: klucz i czaty przechodzą przez sieć bez szyfrowania, więc tylko w zaufanych sieciach. Zapora Windows zapyta raz: zezwól tylko w sieciach prywatnych.",
  "Our models": "Nasze modele",
- "PDFs with tables, charts and formulas, laid out on this PC.": "Pliki PDF z tabelami, wykresami i wzorami, rozmieszczone na tym komputerze.",
+ "PDFs with tables, charts and formulas, laid out on this PC.": "Pliki PDF z tabelami, wykresami i wzorami, tworzone na tym komputerze.",
  "Parts: {0}": "Części: {0}",
  "Paste it into the client as its API key (OPENAI_API_KEY, ANTHROPIC_API_KEY…). Kept encrypted for your Windows account.": "Wklej go do klienta jako jego klucz API (OPENAI_API_KEY, ANTHROPIC_API_KEY…). Przechowywany zaszyfrowany dla Twojego konta Windows.",
  "Period": "Okres",

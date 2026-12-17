@@ -154,7 +154,7 @@
  "It stopped at a failure; the rest weren't made.": "失敗で停止しました。残りは実行されませんでした。",
  "It's on your PATH: open a new terminal to use it.": "PATH に追加されています: 使用するには新しいターミナルを開いてください。",
  "Its chat template looks for {0} in your messages and, depending on that, adds this without showing it to you:": "このチャットテンプレートはメッセージ内の {0} を探し、その内容に応じて、次の内容を表示せずに追加します:",
- "Its chat template, the text put around every message, contains a command. Ordinary models have none. It can make the model ask you, or an app connected to LLMTray, to run it.": "このチャットテンプレート（各メッセージの前後に付加されるテキスト）にはコマンドが含まれています。通常のモデルにはありません。これにより、モデルや LLMTray に接続されたアプリが、その実行をあなたに求める可能性があります。",
+ "Its chat template, the text put around every message, contains a command. Ordinary models have none. It can make the model ask you, or an app connected to LLMTray, to run it.": "このチャットテンプレート（各メッセージの前後に付加されるテキスト）にはコマンドが含まれています。通常のモデルにはありません。これにより、モデルがあなた、または LLMTray に接続されたアプリに、その実行を求める可能性があります。",
  "Its chat template, the text put around every message, has encoded or invisible text in it. Ordinary models have none.": "このチャットテンプレート（各メッセージの前後に付加されるテキスト）には、エンコードされたテキストまたは不可視のテキストが含まれています。通常のモデルにはありません。",
  "Its chat template, the text put around every message, is too long or too involved to check, or isn't valid. What it adds to your messages is unknown.": "このチャットテンプレート（各メッセージの前後に付加されるテキスト）は、長すぎるか複雑すぎて確認できないか、または無効です。メッセージに何が追加されるかは不明です。",
  "Its folder: {0}": "フォルダ: {0}",

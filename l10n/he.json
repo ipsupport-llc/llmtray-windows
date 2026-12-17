@@ -270,7 +270,7 @@
  "Other apps reach your models through an OpenAI-compatible API on this PC.": "יישומים אחרים ניגשים למודלים שלך דרך API התואם ל-OpenAI על מחשב זה.",
  "Other devices on your network can use the API with the key. Plain HTTP: the key and the chats cross the network unencrypted, so only on networks you trust. Windows Firewall asks once: allow private networks only.": "מכשירים אחרים ברשת שלך יכולים להשתמש ב-API עם המפתח. HTTP רגיל: המפתח והשיחות עוברים ברשת ללא הצפנה, לכן רק ברשתות שאיתן אתה סומך. חומת האש של Windows שואלת פעם אחת: לאפשר רק רשתות פרטיות.",
  "Our models": "המודלים שלנו",
- "PDFs with tables, charts and formulas, laid out on this PC.": "קבצי PDF עם טבלאות, תרשימים ונוסחאות, פרוסים על המחשב הזה.",
+ "PDFs with tables, charts and formulas, laid out on this PC.": "קבצי PDF עם טבלאות, תרשימים ונוסחאות, שנוצרים במחשב הזה.",
  "Parts: {0}": "חלקים: {0}",
  "Paste it into the client as its API key (OPENAI_API_KEY, ANTHROPIC_API_KEY…). Kept encrypted for your Windows account.": "הדבק אותו בלקוח כמפתח ה-API שלו (OPENAI_API_KEY, ANTHROPIC_API_KEY…). נשמר מוצפן עבור חשבון ה-Windows שלך.",
  "Period": "תקופה",
