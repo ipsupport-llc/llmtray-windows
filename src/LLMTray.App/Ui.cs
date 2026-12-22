@@ -302,14 +302,22 @@ static class Ui
             if (e.DidSizeChange || e.DidPositionChange || e.DidPresenterChange) Note(sender);
         };
         if (App.Current.Settings.WindowPlaces?.GetValueOrDefault(name) is not { } saved) return;
-        var areas = Microsoft.UI.Windowing.DisplayArea.FindAll()
-            .Select(d => new LLMTray.Core.Settings.WindowPlace.Area(d.WorkArea.X, d.WorkArea.Y, d.WorkArea.Width, d.WorkArea.Height)).ToList();
-        var presenter = window.AppWindow.Presenter as Microsoft.UI.Windowing.OverlappedPresenter;
-        // A small floor, not the window's minimum: that is in this screen's pixels, and the place may be on another scale.
-        if (saved.On(areas, 320, 240) is not { } place) return;
-        window.AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(place.X, place.Y, place.Width, place.Height));
-        Note(window.AppWindow);
-        if (place.Maximized) presenter?.Maximize();
+        // This runs while a window is made, at start too, where an exception ends the app before
+        // anything shows: a place that can't be restored leaves the window where defaults put it.
+        try
+        {
+            // From Win32, not DisplayArea.FindAll(): see Interop.Monitors.
+            var areas = Interop.Monitors.WorkAreas();
+            var presenter = window.AppWindow.Presenter as Microsoft.UI.Windowing.OverlappedPresenter;
+            // A small floor, not the window's minimum: that is in this screen's pixels, and the place may be on another scale.
+            if (saved.On(areas, 320, 240) is not { } place) return;
+            window.AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(place.X, place.Y, place.Width, place.Height));
+            Note(window.AppWindow);
+            if (place.Maximized) presenter?.Maximize();
+        }
+        catch (Exception e) when (e is InvalidCastException or System.Runtime.InteropServices.COMException or ArgumentException)
+        {
+        }
     }
 
     /// <summary>A placed window's bounds while restored, and whether it was maximized (before a minimize too).</summary>
