@@ -31,18 +31,47 @@ public partial class App : Application
         // A beta must not vanish on a bug: the error goes to the log and the app goes on.
         UnhandledException += (_, e) =>
         {
-            try
-            {
-                var log = Path.Combine(DataFolder.Length > 0 ? DataFolder : Path.GetTempPath(), "logs", "app-errors.log");
-                Directory.CreateDirectory(Path.GetDirectoryName(log)!);
-                File.AppendAllText(log, $"{DateTime.Now:O} {e.Exception}\n\n");
-            }
-            catch (Exception)
-            {
-            }
+            LogError(e.Exception);
             e.Handled = true;
         };
     }
+
+    void LogError(Exception error)
+    {
+        try
+        {
+            var log = Path.Combine(DataFolder.Length > 0 ? DataFolder : Path.GetTempPath(), "logs", "app-errors.log");
+            Directory.CreateDirectory(Path.GetDirectoryName(log)!);
+            File.AppendAllText(log, $"{DateTime.Now:O} {error}\n\n");
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    /// <summary>
+    /// Runs on the UI thread, later. What draws in a window goes through here, not the queue itself:
+    /// an exception in a queued callback skips UnhandledException and ends the app, and one still
+    /// queued when Quit closes the windows would draw in a closed window, which throws. After that
+    /// nothing runs; before, an error goes to the log.
+    /// </summary>
+    internal void Post(Action action) => Post(DispatcherQueuePriority.Normal, action);
+
+    internal void Post(DispatcherQueuePriority priority, Action action) => dispatcher?.TryEnqueue(priority, () =>
+    {
+        if (windowsClosed) return;
+        try
+        {
+            action();
+        }
+        catch (Exception e)
+        {
+            LogError(e);
+        }
+    });
+
+    /// <summary>Quit has begun closing the windows (UI thread only).</summary>
+    bool windowsClosed;
 
     public static new App Current => (App)Application.Current;
 
@@ -221,7 +250,7 @@ public partial class App : Application
         if (Settings.ModelsFolder is null) Directory.CreateDirectory(AppPaths.DefaultModelsFolder);
 
         Library = new ModelLibrary(() => ModelsFolder);
-        Library.Changed += _ => dispatcher.TryEnqueue(() => ModelsChanged?.Invoke());
+        Library.Changed += _ => Post(() => ModelsChanged?.Invoke());
         Library.Rescan();
 
         Sources = new Dictionary<DownloadSource, IModelSource>
@@ -230,7 +259,7 @@ public partial class App : Application
             [DownloadSource.Kaggle] = new KaggleSource(Web),
         };
         Downloads = new DownloadQueue(new ModelDownloader(Web));
-        Downloads.Changed += _ => dispatcher.TryEnqueue(() => DownloadsChanged?.Invoke(Downloads.State));
+        Downloads.Changed += _ => Post(() => DownloadsChanged?.Invoke(Downloads.State));
         Downloads.Completed += job =>
         {
             Library.Rescan();
@@ -244,7 +273,7 @@ public partial class App : Application
             // The wizard's chat model: loaded once it's here.
             if (loadAfterDownload is { } seen && ReferenceEquals(seen.Job, job))
             {
-                dispatcher.TryEnqueue(() =>
+                Post(() =>
                 {
                     // Checked again on the UI thread, where the wizard changes it: a pick undone meanwhile doesn't load.
                     if (loadAfterDownload is not { } wanted || !ReferenceEquals(wanted.Job, job)) return;
@@ -270,7 +299,7 @@ public partial class App : Application
                 newInstall = false;
                 return fresh;
             });
-        Profiles.Changed += () => dispatcher.TryEnqueue(() =>
+        Profiles.Changed += () => Post(() =>
         {
             ProfilesChanged?.Invoke();
             // Speculative decoding turned on for the loaded model: its drafter is fetched now.
@@ -298,9 +327,9 @@ public partial class App : Application
             new LLMTray.Core.Mcp.OAuthHttp(mcpWeb), url => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true })?.Dispose());
         Mcp = new LLMTray.Core.Mcp.McpHub(mcpStore, mcpWeb, typeof(App).Assembly.GetName().Version?.ToString(3) ?? "dev", DataFolder, JobObjectLauncher.Own,
             signIn: McpSignIn);
-        Mcp.Changed += () => dispatcher.TryEnqueue(() => McpChanged?.Invoke());
-        McpSignIn.Changed += () => dispatcher.TryEnqueue(() => McpChanged?.Invoke());
-        mcpStore.Changed += () => dispatcher.TryEnqueue(() => McpChanged?.Invoke());
+        Mcp.Changed += () => Post(() => McpChanged?.Invoke());
+        McpSignIn.Changed += () => Post(() => McpChanged?.Invoke());
+        mcpStore.Changed += () => Post(() => McpChanged?.Invoke());
         var runtimeRoot = RuntimeRoot;
         // The model as the folder has it now: a drafter downloaded since it was listed counts (adr/0029).
         Host = new ModelHost(launcher, () => LlamaRuntime.Find(runtimeRoot), m => Profiles.ResolvedFor(m.FullPath).OptionsFor(Fresh(m)),
@@ -309,10 +338,10 @@ public partial class App : Application
             // adr/0030: data hidden in a model's files, commands or hidden instructions in its chat template.
             Check = new ModelCheck(hash => Settings.AllowedTemplates?.Contains(hash) == true).Check,
         };
-        Host.Refused += r => dispatcher.TryEnqueue(() => OnRefused(r));
+        Host.Refused += r => Post(() => OnRefused(r));
         // The state is read again when the UI thread gets to it: events from
         // different threads can arrive out of order.
-        Host.StateChanged += _ => dispatcher.TryEnqueue(() => OnHostChanged(Host.State));
+        Host.StateChanged += _ => Post(() => OnHostChanged(Host.State));
 
         // Memory (adr/0018): its reading is background work every request preempts; its vectors come
         // from a second llama-server on the CPU.
@@ -322,7 +351,7 @@ public partial class App : Application
             EmbedderFile, Path.Combine(DataFolder, "logs", "embed-server.log"));
         Memory = new LLMTray.Core.Memory.MemoryService(Path.Combine(DataFolder, "memory"), background,
             () => Embedder.IsInstalled ? Embedder : null, () => LLMTray.Core.Memory.MemoryService.LanguageName(L.Current), () => Host.State.Model?.Name);
-        Memory.Changed += () => dispatcher.TryEnqueue(() => MemoryChanged?.Invoke());
+        Memory.Changed += () => Post(() => MemoryChanged?.Invoke());
         Downloads.Completed += _ => Memory.Poke();
         Host.StateChanged += _ => Memory.Poke();
 
@@ -332,7 +361,7 @@ public partial class App : Application
             () => Embedder.IsInstalled ? Embedder : null,
             new LLMTray.Core.ProjectFiles.ChildProcessReader(Interop.ReaderProcesses.Start), () => background.IsForegroundActive,
             pictures: new Interop.PictureDecoding.ChildDecoder());
-        ProjectFiles.Changed += project => dispatcher.TryEnqueue(() => ProjectFilesChanged?.Invoke(project));
+        ProjectFiles.Changed += project => Post(() => ProjectFilesChanged?.Invoke(project));
         PinRatios = new LLMTray.Core.ProjectFiles.PinTokenRatios(Path.Combine(DataFolder, "pin-ratios.json"));
         Downloads.Completed += _ => ProjectFiles.Poke();
 
@@ -550,7 +579,7 @@ public partial class App : Application
                 readingStyles.Remove(path);
                 if (read is not null) thinkingStyles[path] = (written, LLMTray.Core.Chat.Thinking.Style(read.GetValueOrDefault("tokenizer.chat_template")));
             }
-            if (read is not null) dispatcher?.TryEnqueue(() => ThinkingStylesChanged?.Invoke());
+            if (read is not null) Post(() => ThinkingStylesChanged?.Invoke());
         });
         return LLMTray.Core.Chat.ThinkingStyle.None;
     }
@@ -632,7 +661,7 @@ public partial class App : Application
     }
 
     /// <summary>The refusal was posted to this thread before the exception came back to it.</summary>
-    void AskIfRefused(ModelEntry model) => dispatcher?.TryEnqueue(() =>
+    void AskIfRefused(ModelEntry model) => Post(() =>
     {
         if (Refused?.Model.FullPath == model.FullPath) AskByHand();
     });
@@ -743,10 +772,10 @@ public partial class App : Application
         var platform = new LLMTray.Core.Folders.WindowsFolderPlatform();
         var grants = new LLMTray.Core.Folders.FolderGrants(Path.Combine(DataFolder, "folder-grants.json"), places);
         var changes = new LLMTray.Core.Folders.FolderChanges(Path.Combine(DataFolder, "folder-journal"), places, platform);
-        grants.Changed += () => dispatcher?.TryEnqueue(() => FoldersChanged?.Invoke());
-        changes.Changed += () => dispatcher?.TryEnqueue(() => FoldersChanged?.Invoke());
+        grants.Changed += () => Post(() => FoldersChanged?.Invoke());
+        changes.Changed += () => Post(() => FoldersChanged?.Invoke());
         var tools = new LLMTray.Core.Folders.FolderTools(places, grants, new LLMTray.Core.Folders.FolderReader(places, platform), changes, platform, () => Settings.FolderTools);
-        tools.Ran += () => dispatcher?.TryEnqueue(() => FoldersChanged?.Invoke());
+        tools.Ran += () => Post(() => FoldersChanged?.Invoke());
         return tools;
     }
 
@@ -1029,6 +1058,7 @@ public partial class App : Application
         {
             // Closing the job ends every child, a model still loading included.
             launcher?.Dispose();
+            windowsClosed = true;
             about?.Close();
             log?.Close();
             chatWindow?.Close();
@@ -1058,7 +1088,7 @@ public partial class App : Application
         {
             while (showEvent.WaitOne() && !Quitting)
             {
-                dispatcher?.TryEnqueue(ShowWindow);
+                Post(ShowWindow);
             }
         })
         { IsBackground = true, Name = "LLMTray second launch" };

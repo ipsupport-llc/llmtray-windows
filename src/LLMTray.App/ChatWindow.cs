@@ -81,14 +81,14 @@ sealed partial class ChatWindow : Window
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
         store = App.Current.Chats;
         chat = new ChatClient(App.Current.Local, new Uri($"http://127.0.0.1:{Core.AppInfo.ProxyPort}/"), store);
-        chat.Changed += () => DispatcherQueue.TryEnqueue(RenderSoon);
-        store.Changed += _ => DispatcherQueue.TryEnqueue(RenderChats);
-        App.Current.ChatLibrary.Changed += () => DispatcherQueue.TryEnqueue(RenderChats);
+        chat.Changed += () => App.Current.Post(RenderSoon);
+        store.Changed += _ => App.Current.Post(RenderChats);
+        App.Current.ChatLibrary.Changed += () => App.Current.Post(RenderChats);
         App.Current.ProjectFilesChanged += UpdateProjectMark;
         // The rows' menus (Remember This Chat) and marks follow Memory and project files turned on or off:
         // drawn again only if what they show changed.
-        App.Current.MemoryChanged += () => DispatcherQueue.TryEnqueue(RenderChats);
-        App.Current.FoldersChanged += () => DispatcherQueue.TryEnqueue(RenderChats);
+        App.Current.MemoryChanged += () => App.Current.Post(RenderChats);
+        App.Current.FoldersChanged += () => App.Current.Post(RenderChats);
 
         Content = Layout();
         SetUpPictures((UIElement)Content);
@@ -397,7 +397,7 @@ sealed partial class ChatWindow : Window
                 Activate();
                 var dialog = make();
                 dialog.XamlRoot = Content.XamlRoot;
-                using var closing = stopped.Register(() => DispatcherQueue.TryEnqueue(dialog.Hide));
+                using var closing = stopped.Register(() => App.Current.Post(dialog.Hide));
                 var result = await dialog.ShowAsync();
                 done.TrySetResult(stopped.IsCancellationRequested ? fallback : answer(result));
             }
@@ -575,7 +575,7 @@ sealed partial class ChatWindow : Window
                     body.Children.Add(new DropDownButton { Content = L.T("More"), Flyout = more, HorizontalAlignment = HorizontalAlignment.Right });
                 }
                 // Stop closes the question with the turn: no dialog is left behind to block the next one.
-                using var closing = stopped.Register(() => DispatcherQueue.TryEnqueue(() =>
+                using var closing = stopped.Register(() => App.Current.Post(() =>
                 {
                     // Nothing picked from a menu left open: Stop answers Deny.
                     picked = null;
@@ -612,7 +612,7 @@ sealed partial class ChatWindow : Window
         var problem = await chat.CompactAsync(options);
         if (problem is not null)
         {
-            DispatcherQueue.TryEnqueue(() => stats.Text = L.T(problem));
+            App.Current.Post(() => stats.Text = L.T(problem));
             return;
         }
         if (!retry || chat.Epoch != epoch || chat.Messages.LastOrDefault(m => m.Role == "user") != question) return;
@@ -848,7 +848,7 @@ sealed partial class ChatWindow : Window
     {
         if (renderQueued) return;
         renderQueued = true;
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        App.Current.Post(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             renderQueued = false;
             Render();
@@ -932,7 +932,7 @@ sealed partial class ChatWindow : Window
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(send, chat.Busy ? L.T("Stop") : L.T("Send"));
         ToolTipService.SetToolTip(send, chat.Busy ? L.T("Stop") : L.T("Send (Enter)"));
         // Asked again when it runs: the user may have started scrolling up meanwhile.
-        if (follow) DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => { if (follow) scroller.ChangeView(null, scroller.ScrollableHeight, null, disableAnimation: true); });
+        if (follow) App.Current.Post(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => { if (follow) scroller.ChangeView(null, scroller.ScrollableHeight, null, disableAnimation: true); });
         RenderChatsSelection();
     }
 

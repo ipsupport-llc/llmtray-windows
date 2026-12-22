@@ -415,5 +415,5 @@ sealed class AppUpdater
 
     public static string Word(UpdateChannel channel) => channel == UpdateChannel.Beta ? "beta" : "stable";
 
-    void Raise() => dispatcher.TryEnqueue(() => Changed?.Invoke());
+    void Raise() => App.Current.Post(() => Changed?.Invoke());
 }

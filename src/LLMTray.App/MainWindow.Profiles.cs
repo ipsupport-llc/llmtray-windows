@@ -42,7 +42,7 @@ public sealed partial class MainWindow
             if (picker.SelectedItem is ComboBoxItem { Tag: string picked } && picked != id)
             {
                 profileId = picked;
-                DispatcherQueue.TryEnqueue(RenderPage);
+                App.Current.Post(RenderPage);
             }
         };
         var users = profiles.ModelsAssignedTo(id).Select(path => Path.GetFileNameWithoutExtension(path)).ToList();

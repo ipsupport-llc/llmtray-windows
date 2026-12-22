@@ -110,7 +110,7 @@ sealed class SetupWindow : Window
         downloadsChanged = OnDownloads;
         App.Current.DownloadsChanged += downloadsChanged;
         // The queue raises Ended on its own thread, or inside Cancel on the caller's: always handled later, here.
-        downloadEnded = (job, why) => DispatcherQueue.TryEnqueue(() => OnDownloadEnded(job, why));
+        downloadEnded = (job, why) => App.Current.Post(() => OnDownloadEnded(job, why));
         App.Current.Downloads.Ended += downloadEnded;
         Closed += (_, _) => Unsubscribe();
         _ = LoadHardwareAsync();
@@ -468,7 +468,7 @@ sealed class SetupWindow : Window
         {
             if (source.SelectedItem is ComboBoxItem { Tag: DownloadSource s }) app.SetDownloadSource(s);
             // Once the list has closed: it is part of what is drawn again.
-            DispatcherQueue.TryEnqueue(() => { if (!finished && step == Step.ChatModel) Render(); });
+            App.Current.Post(() => { if (!finished && step == Step.ChatModel) Render(); });
         };
         body.Children.Add(Ui.Card(Ui.Row(L.T("Download from"), L.T("Some networks reach only one of them."), source)));
 
@@ -773,7 +773,7 @@ sealed class SetupWindow : Window
         {
             hardware = L.T("None the runtime can use: models run on the CPU.");
         }
-        DispatcherQueue.TryEnqueue(() => { if (!finished && step is Step.YourPc or Step.ChatModel) Render(); });
+        App.Current.Post(() => { if (!finished && step is Step.YourPc or Step.ChatModel) Render(); });
     }
 
     /// <summary>What a model may use: the larger of the PC's memory and its GPU's own.</summary>
