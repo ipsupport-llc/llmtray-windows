@@ -302,8 +302,8 @@ static class Ui
             if (e.DidSizeChange || e.DidPositionChange || e.DidPresenterChange) Note(sender);
         };
         if (App.Current.Settings.WindowPlaces?.GetValueOrDefault(name) is not { } saved) return;
-        var areas = Microsoft.UI.Windowing.DisplayArea.FindAll()
-            .Select(d => new LLMTray.Core.Settings.WindowPlace.Area(d.WorkArea.X, d.WorkArea.Y, d.WorkArea.Width, d.WorkArea.Height)).ToList();
+        // From Win32, not DisplayArea.FindAll(): see Interop.Monitors.
+        var areas = Interop.Monitors.WorkAreas();
         var presenter = window.AppWindow.Presenter as Microsoft.UI.Windowing.OverlappedPresenter;
         // A small floor, not the window's minimum: that is in this screen's pixels, and the place may be on another scale.
         if (saved.On(areas, 320, 240) is not { } place) return;
