@@ -22,7 +22,10 @@ public sealed record HostState(HostStatus Status, ModelEntry? Model, string? Bac
 public sealed class NoModelLoadedException() : Exception("No model is loaded. Name one in the request's \"model\" field, or load one in LLMTray.");
 
 /// <summary>llama-server didn't start with any backend.</summary>
-public sealed class ModelLoadException(string message) : Exception(message);
+public class ModelLoadException(string message) : Exception(message);
+
+/// <summary>The user stopped the model while it was loading.</summary>
+public sealed class ModelLoadStoppedException() : ModelLoadException("The model was stopped while it was loading.");
 
 /// <summary>
 /// Runs one llama-server at a time (adr/0001) and switches models by
@@ -61,9 +64,22 @@ public sealed class ModelHost : IAsyncDisposable
     int stops;
     /// <summary>Stops under way: a server that dies meanwhile was being stopped, and isn't loaded again.</summary>
     int stopping;
+    /// <summary>The load under way: what Stop ends before a server is running.</summary>
+    Loading? loading;
+    /// <summary>Counts loads ended by Stop, and the model of the last: requests that waited for it give up too.</summary>
+    int loadsStopped;
+    ModelEntry? stoppedLoad;
     bool disposed;
     /// <summary>The last kill in progress: a new server starts only after it.</summary>
     Task lastKill = Task.CompletedTask;
+
+    sealed class Loading(ModelEntry model)
+    {
+        public ModelEntry Model { get; } = model;
+        public CancellationTokenSource Stop { get; } = new();
+        /// <summary>The load ended, its process included.</summary>
+        public TaskCompletionSource Ended { get; } = NewSignal();
+    }
 
     /// <param name="Lifetime">Cancelled when this server stops or dies: requests to it end with it.</param>
     /// <param name="ContextTokens">The context of one request (a slot's n_ctx), as the server reported it; 0 when it didn't.</param>
@@ -197,6 +213,8 @@ public sealed class ModelHost : IAsyncDisposable
     /// </summary>
     public async Task<Lease> AcquireAsync(ModelEntry? wanted, CancellationToken cancellationToken)
     {
+        int loadsStoppedThen;
+        lock (sync) loadsStoppedThen = loadsStopped;
         while (true)
         {
             lock (sync)
@@ -211,7 +229,12 @@ public sealed class ModelHost : IAsyncDisposable
                 // Before the running model is stopped for it.
                 if (wanted is not null && TryAcquireLoaded(wanted) is { } loadedMeanwhile) return loadedMeanwhile;
                 ModelEntry? candidate;
-                lock (sync) candidate = wanted ?? (running is null ? reloadAfterLoss : null);
+                lock (sync)
+                {
+                    candidate = wanted ?? (running is null ? reloadAfterLoss : null);
+                    // It waited for the load the user has stopped: loading it again would undo the Stop.
+                    if (loadsStopped != loadsStoppedThen && candidate is not null && stoppedLoad is { } ended && SameModel(ended, candidate)) throw new ModelLoadStoppedException();
+                }
                 if (candidate is not null) await CheckAsync(candidate).ConfigureAwait(false);
                 Task drained;
                 var afterLoss = false;
@@ -310,21 +333,34 @@ public sealed class ModelHost : IAsyncDisposable
     }
 
     /// <summary>
-    /// Stops the server at once; requests in flight end with it. Doesn't
-    /// wait for a switch in progress: a request that asked for another
-    /// model still gets it loaded.
+    /// Stops the server at once, one still loading included; requests in
+    /// flight, and those waiting for that load, end with it. A request that
+    /// asked for another model still gets it loaded.
     /// </summary>
     public async Task StopAsync()
     {
+        Loading? load;
         // A reload after a loss not begun yet is dropped; one under way is a load like any other.
         lock (sync)
         {
             reloadAfterLoss = null;
             stops++;
             stopping++;
+            load = loading;
+            if (load is not null)
+            {
+                loadsStopped++;
+                stoppedLoad = load.Model;
+            }
         }
         try
         {
+            if (load is not null)
+            {
+                await load.Stop.CancelAsync().ConfigureAwait(false);
+                await load.Ended.Task.ConfigureAwait(false);
+            }
+            // Also a load that finished just as it was stopped.
             await StopRunningAsync().ConfigureAwait(false);
         }
         finally
@@ -333,7 +369,7 @@ public sealed class ModelHost : IAsyncDisposable
         }
         lock (sync)
         {
-            if (running is null && !switching) SetStopped();
+            if (running is null && loading is null && (!switching || load is not null)) SetStopped();
         }
         Changed();
     }
@@ -392,6 +428,27 @@ public sealed class ModelHost : IAsyncDisposable
     /// <param name="afterLoss">Loading again after the server died: the cards are listed anew, and dying again stops it.</param>
     async Task StartAsync(ModelEntry model, bool afterLoss = false)
     {
+        var load = new Loading(model);
+        lock (sync) loading = load;
+        try
+        {
+            await StartAsync(model, afterLoss, load.Stop.Token).ConfigureAwait(false);
+        }
+        catch (ModelLoadStoppedException)
+        {
+            lock (sync) SetStopped();
+            Changed();
+            throw;
+        }
+        finally
+        {
+            lock (sync) loading = null;
+            load.Ended.TrySetResult();
+        }
+    }
+
+    async Task StartAsync(ModelEntry model, bool afterLoss, CancellationToken stop)
+    {
         var available = backends();
         if (available.Count == 0)
         {
@@ -426,6 +483,8 @@ public sealed class ModelHost : IAsyncDisposable
         foreach (var attempt in ordered)
         {
             if (Volatile.Read(ref disposed)) throw new ModelLoadException("LLMTray is quitting.");
+            // Stopped: no next device, and no try without the drafter.
+            if (stop.IsCancellationRequested) throw new ModelLoadStoppedException();
             var backend = attempt.Backend;
             var device = backend.Name == "cpu" ? null : attempt.Label;
             // Not where it was asked to run: why (the plan's reason, or the first try that failed).
@@ -449,6 +508,7 @@ public sealed class ModelHost : IAsyncDisposable
             {
                 // Quitting while the first try failed: no second server.
                 if (Volatile.Read(ref disposed)) throw new ModelLoadException("LLMTray is quitting.");
+                if (stop.IsCancellationRequested) throw new ModelLoadStoppedException();
                 var tried = withDraft ? launched : launched with { Draft = null };
                 var port = FreePort();
                 var key = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
@@ -469,11 +529,11 @@ public sealed class ModelHost : IAsyncDisposable
                 string? error;
                 try
                 {
-                    error = await WaitHealthyAsync(process, baseUri, backend).ConfigureAwait(false);
+                    error = await WaitHealthyAsync(process, baseUri, backend, stop).ConfigureAwait(false);
                 }
                 catch
                 {
-                    // The host was disposed meanwhile, or worse: never leave the child behind.
+                    // Stopped, the host disposed meanwhile, or worse: never leave the child behind.
                     await KillAsync(process).ConfigureAwait(false);
                     throw;
                 }
@@ -579,12 +639,13 @@ public sealed class ModelHost : IAsyncDisposable
         return (context, hears);
     }
 
-    async Task<string?> WaitHealthyAsync(IChildProcess process, Uri baseUri, LlamaBackend backend)
+    async Task<string?> WaitHealthyAsync(IChildProcess process, Uri baseUri, LlamaBackend backend, CancellationToken stop)
     {
         var deadline = DateTime.UtcNow + LoadTimeout;
         while (DateTime.UtcNow < deadline)
         {
             if (Volatile.Read(ref disposed)) return "LLMTray is quitting.";
+            if (stop.IsCancellationRequested) throw new ModelLoadStoppedException();
             if (process.Exited.IsCompleted)
             {
                 if (process.Exited.Result == PeImports.DllNotFound) return MissingDll(backend);
@@ -593,13 +654,13 @@ public sealed class ModelHost : IAsyncDisposable
             try
             {
                 // 503 while the model loads, 200 once it's ready. /health needs no key.
-                using var response = await health.GetAsync(new Uri(baseUri, "/health")).ConfigureAwait(false);
+                using var response = await health.GetAsync(new Uri(baseUri, "/health"), stop).ConfigureAwait(false);
                 if (response.StatusCode == HttpStatusCode.OK) return null;
             }
             catch (HttpRequestException) { }
             catch (TaskCanceledException) { }
             catch (ObjectDisposedException) { return "LLMTray is quitting."; }
-            await Task.WhenAny(process.Exited, Task.Delay(250)).ConfigureAwait(false);
+            await Task.WhenAny(process.Exited, Task.Delay(250, stop)).ConfigureAwait(false);
         }
         return $"llama-server ({backend.Name}) didn't finish loading in {LoadTimeout.TotalMinutes:0} minutes.";
     }

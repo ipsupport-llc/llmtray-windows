@@ -340,6 +340,51 @@ public sealed class ProxyTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task StopEndsALoadUnderWay()
+    {
+        var never = new TaskCompletionSource();
+        await using var loading = new FakeLauncher { Health = never.Task };
+        // Two backends: a stopped load doesn't go on to the next one.
+        await using var h = new ModelHost(loading, () => [new LlamaBackend("vulkan", "vk"), new LlamaBackend("cpu", "cpu")],
+            _ => new ServerOptions(), Path.Combine(root, "logs-stop-loading"));
+        var load = h.LoadAsync(catalog.Models[0]);
+        // As the chat does while the model loads: a second request for it, waiting its turn.
+        var waiting = h.AcquireAsync(catalog.Models[0], CancellationToken.None);
+        for (var i = 0; i < 100 && loading.Starts == 0; i++) await Task.Delay(20);
+        Assert.Equal(HostStatus.Loading, h.State.Status);
+
+        await h.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal((HostStatus.Stopped, 0), (h.State.Status, loading.Running));
+        await Assert.ThrowsAsync<ModelLoadStoppedException>(() => load);
+        await Assert.ThrowsAsync<ModelLoadStoppedException>(() => waiting);
+        Assert.Equal((HostStatus.Stopped, 1), (h.State.Status, loading.Starts));
+
+        // Asked for after the Stop: it loads.
+        loading.Health = null;
+        await h.LoadAsync(catalog.Models[0]).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(HostStatus.Running, h.State.Status);
+        never.SetResult();
+    }
+
+    [Fact]
+    public async Task StopWhileLoadingKeepsARequestForAnotherModel()
+    {
+        var never = new TaskCompletionSource();
+        await using var loading = new FakeLauncher { Health = never.Task };
+        await using var h = new ModelHost(loading, () => [new LlamaBackend("cpu", "cpu")], _ => new ServerOptions(), Path.Combine(root, "logs-stop-other"));
+        var load = h.LoadAsync(catalog.Models[0]);
+        for (var i = 0; i < 100 && loading.Starts == 0; i++) await Task.Delay(20);
+        loading.Health = null;
+        var other = h.AcquireAsync(catalog.Models[1], CancellationToken.None);
+        await h.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.ThrowsAsync<ModelLoadStoppedException>(() => load);
+        using var lease = await other.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal((HostStatus.Running, catalog.Models[1]), (h.State.Status, h.State.Model));
+        never.SetResult();
+    }
+
+    [Fact]
     public async Task SkipsAGpuBackendThatSeesNoGpu()
     {
         await using var counting = new FakeLauncher();
