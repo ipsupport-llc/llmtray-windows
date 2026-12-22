@@ -66,9 +66,8 @@ public sealed class ModelHost : IAsyncDisposable
     int stopping;
     /// <summary>The load under way: what Stop ends before a server is running.</summary>
     Loading? loading;
-    /// <summary>Counts loads ended by Stop, and the model of the last: requests that waited for it give up too.</summary>
-    int loadsStopped;
-    ModelEntry? stoppedLoad;
+    /// <summary>Per model, the Stop (<see cref="stops"/>) that last ended it, loading or running: requests that waited for it since before give up too.</summary>
+    readonly Dictionary<string, int> stoppedAt = new(StringComparer.OrdinalIgnoreCase);
     bool disposed;
     /// <summary>The last kill in progress: a new server starts only after it.</summary>
     Task lastKill = Task.CompletedTask;
@@ -77,6 +76,8 @@ public sealed class ModelHost : IAsyncDisposable
     {
         public ModelEntry Model { get; } = model;
         public CancellationTokenSource Stop { get; } = new();
+        /// <summary>The server it started, once that runs.</summary>
+        public Running? Server { get; set; }
         /// <summary>The load ended, its process included.</summary>
         public TaskCompletionSource Ended { get; } = NewSignal();
     }
@@ -184,16 +185,30 @@ public sealed class ModelHost : IAsyncDisposable
             }
             await CheckAsync(model).ConfigureAwait(false);
             Task drained;
+            int stopsThen;
             lock (sync)
             {
                 if (running is not { } r || r.Model.FullPath != model.FullPath) return;
                 switching = true;
+                stopsThen = stops;
                 drained = active == 0 ? Task.CompletedTask : (idle ??= NewSignal()).Task;
             }
             try
             {
                 await drained.WaitAsync(cancellationToken).ConfigureAwait(false);
                 await StopRunningAsync().ConfigureAwait(false);
+                // Stopped while the requests to it finished: it stays stopped.
+                bool stopped;
+                lock (sync)
+                {
+                    stopped = stops != stopsThen;
+                    if (stopped) SetStopped();
+                }
+                if (stopped)
+                {
+                    Changed();
+                    return;
+                }
                 await StartAsync(model).ConfigureAwait(false);
             }
             finally
@@ -213,8 +228,8 @@ public sealed class ModelHost : IAsyncDisposable
     /// </summary>
     public async Task<Lease> AcquireAsync(ModelEntry? wanted, CancellationToken cancellationToken)
     {
-        int loadsStoppedThen;
-        lock (sync) loadsStoppedThen = loadsStopped;
+        int stopsBefore;
+        lock (sync) stopsBefore = stops;
         while (true)
         {
             lock (sync)
@@ -232,8 +247,8 @@ public sealed class ModelHost : IAsyncDisposable
                 lock (sync)
                 {
                     candidate = wanted ?? (running is null ? reloadAfterLoss : null);
-                    // It waited for the load the user has stopped: loading it again would undo the Stop.
-                    if (loadsStopped != loadsStoppedThen && candidate is not null && stoppedLoad is { } ended && SameModel(ended, candidate)) throw new ModelLoadStoppedException();
+                    // The user stopped this model while the request waited for it: loading it again would undo the Stop.
+                    if (candidate is not null && stoppedAt.TryGetValue(candidate.FullPath, out var at) && at > stopsBefore) throw new ModelLoadStoppedException();
                 }
                 if (candidate is not null) await CheckAsync(candidate).ConfigureAwait(false);
                 Task drained;
@@ -347,11 +362,8 @@ public sealed class ModelHost : IAsyncDisposable
             stops++;
             stopping++;
             load = loading;
-            if (load is not null)
-            {
-                loadsStopped++;
-                stoppedLoad = load.Model;
-            }
+            // Pressed again while the load is still ending: the same Stop, not one for requests made since.
+            if (load?.Stop.IsCancellationRequested != true && (load?.Model ?? running?.Model) is { } ended) stoppedAt[ended.FullPath] = stops;
         }
         try
         {
@@ -360,8 +372,8 @@ public sealed class ModelHost : IAsyncDisposable
                 await load.Stop.CancelAsync().ConfigureAwait(false);
                 await load.Ended.Task.ConfigureAwait(false);
             }
-            // Also a load that finished just as it was stopped.
-            await StopRunningAsync().ConfigureAwait(false);
+            // After a load, only its own server, when it finished just as it was stopped: the next model may run already.
+            await StopRunningAsync(load).ConfigureAwait(false);
         }
         finally
         {
@@ -432,7 +444,14 @@ public sealed class ModelHost : IAsyncDisposable
         lock (sync) loading = load;
         try
         {
-            await StartAsync(model, afterLoss, load.Stop.Token).ConfigureAwait(false);
+            await StartAsync(load, afterLoss, load.Stop.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (load.Stop.IsCancellationRequested)
+        {
+            // While the cards were being listed.
+            lock (sync) SetStopped();
+            Changed();
+            throw new ModelLoadStoppedException();
         }
         catch (ModelLoadStoppedException)
         {
@@ -447,8 +466,9 @@ public sealed class ModelHost : IAsyncDisposable
         }
     }
 
-    async Task StartAsync(ModelEntry model, bool afterLoss, CancellationToken stop)
+    async Task StartAsync(Loading load, bool afterLoss, CancellationToken stop)
     {
+        var model = load.Model;
         var available = backends();
         if (available.Count == 0)
         {
@@ -461,12 +481,12 @@ public sealed class ModelHost : IAsyncDisposable
         var choice = deviceChoice();
         var gpu = available.FirstOrDefault(b => b.Name != "cpu");
         // After a loss the cards are listed again: the lost one is gone from the list.
-        var devices = gpu is null || choice == DeviceChoice.Cpu ? null : await ProbeAsync(gpu, fresh: afterLoss).ConfigureAwait(false);
+        var devices = gpu is null || choice == DeviceChoice.Cpu ? null : await ProbeAsync(gpu, fresh: afterLoss).WaitAsync(stop).ConfigureAwait(false);
         var chain = DevicePlan.Build(choice, available, devices);
         if (chain.ChosenMissing && !afterLoss && gpu is not null)
         {
             // Plugged in since the last look, perhaps: looked for once more.
-            devices = await ProbeAsync(gpu, fresh: true).ConfigureAwait(false);
+            devices = await ProbeAsync(gpu, fresh: true).WaitAsync(stop).ConfigureAwait(false);
             chain = DevicePlan.Build(choice, available, devices);
         }
         var ordered = chain.Attempts.ToList();
@@ -550,7 +570,7 @@ public sealed class ModelHost : IAsyncDisposable
                             process.Dispose();
                             throw new ModelLoadException("LLMTray is quitting.");
                         }
-                        running = r;
+                        running = load.Server = r;
                         status = HostStatus.Running;
                         message = null;
                         if (attempt.Key == chain.Attempts[0].Key) workedFor.Remove((model.FullPath, choice));
@@ -765,11 +785,13 @@ public sealed class ModelHost : IAsyncDisposable
     /// running it still waits for a kill another caller started, so no
     /// load ever starts beside a server that is still exiting.
     /// </summary>
-    async Task StopRunningAsync()
+    /// <param name="of">Only the server this load started.</param>
+    async Task StopRunningAsync(Loading? of = null)
     {
         Task kill;
         lock (sync)
         {
+            if (of is not null && (of.Server is null || !ReferenceEquals(running, of.Server))) return;
             var r = running;
             running = null;
             if (r is not null)

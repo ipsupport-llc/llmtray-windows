@@ -385,6 +385,56 @@ public sealed class ProxyTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task TwoStoppedLoadsStayStopped()
+    {
+        var never = new TaskCompletionSource();
+        await using var loading = new FakeLauncher { Health = never.Task };
+        await using var h = new ModelHost(loading, () => [new LlamaBackend("cpu", "cpu")], _ => new ServerOptions(), Path.Combine(root, "logs-stop-two"));
+        var first = h.LoadAsync(catalog.Models[0]);
+        for (var i = 0; i < 100 && loading.Starts < 1; i++) await Task.Delay(20);
+        // Queued in this order: the other model, then the first one again.
+        var other = h.LoadAsync(catalog.Models[1]);
+        var again = h.LoadAsync(catalog.Models[0]);
+        await h.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        for (var i = 0; i < 100 && loading.Starts < 2; i++) await Task.Delay(20);
+        Assert.Equal(catalog.Models[1], h.State.Model);
+        await h.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        foreach (var load in new[] { first, other, again }) await Assert.ThrowsAsync<ModelLoadStoppedException>(() => load.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal((HostStatus.Stopped, 2, 0), (h.State.Status, loading.Starts, loading.Running));
+        never.SetResult();
+    }
+
+    [Fact]
+    public async Task StopDoesntWaitForTheCardsToBeListed()
+    {
+        var never = new TaskCompletionSource<IReadOnlyList<GpuDevice>?>();
+        await using var launcher = new FakeLauncher();
+        await using var h = new ModelHost(launcher, () => [new LlamaBackend("vulkan", "vk"), new LlamaBackend("cpu", "cpu")],
+            _ => new ServerOptions(), Path.Combine(root, "logs-stop-probe"), _ => never.Task);
+        var load = h.LoadAsync(catalog.Models[0]);
+        await Task.Delay(100);
+        await h.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.ThrowsAsync<ModelLoadStoppedException>(() => load);
+        Assert.Equal((HostStatus.Stopped, 0), (h.State.Status, launcher.Starts));
+        never.SetResult(null);
+    }
+
+    [Fact]
+    public async Task StopDuringARestartKeepsItStopped()
+    {
+        await using var launcher = new FakeLauncher();
+        await using var h = new ModelHost(launcher, () => [new LlamaBackend("cpu", "cpu")], _ => new ServerOptions(), Path.Combine(root, "logs-stop-restart"));
+        var lease = await h.AcquireAsync(catalog.Models[0], CancellationToken.None);
+        var restart = h.RestartAsync(catalog.Models[0]);
+        await Task.Delay(100);
+        // The restart waits for this request; Stop ends the server under it.
+        await h.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        lease.Dispose();
+        await restart.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal((HostStatus.Stopped, 1, 0), (h.State.Status, launcher.Starts, launcher.Running));
+    }
+
+    [Fact]
     public async Task SkipsAGpuBackendThatSeesNoGpu()
     {
         await using var counting = new FakeLauncher();
@@ -657,9 +707,9 @@ public sealed class ProxyTests : IAsyncDisposable
             builder.Logging.ClearProviders();
             builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, port));
             app = builder.Build();
-            app.MapGet("/health", async () =>
+            app.MapGet("/health", async (HttpContext context) =>
             {
-                if (health is not null) await health;
+                if (health is not null) await health.WaitAsync(context.RequestAborted);
                 return Results.Ok(new { status = "ok" });
             });
             app.MapPost("/v1/chat/completions", async (HttpContext context) =>
