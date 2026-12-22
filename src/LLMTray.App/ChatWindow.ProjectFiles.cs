@@ -188,7 +188,7 @@ sealed partial class ChatWindow
                     if (asking == 0 && waiting)
                     {
                         waiting = false;
-                        DispatcherQueue.TryEnqueue(Render);
+                        App.Current.Post(Render);
                     }
                 };
                 remove.Flyout = ask;

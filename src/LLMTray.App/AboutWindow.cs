@@ -131,7 +131,7 @@ sealed class AboutWindow : Window
             {
                 var all = groups.ToList();
                 if (t.IsCompletedSuccessfully && t.Result.Count > 0) all.Add(new Core.Licenses.LicenseGroup("models", L.T("Downloaded models"), t.Result));
-                DispatcherQueue.TryEnqueue(() =>
+                App.Current.Post(() =>
                 {
                     if (!closed) Fill(all, scanning: false);
                 });

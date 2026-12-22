@@ -297,7 +297,7 @@ public sealed partial class MainWindow
             {
                 text = L.F("The server didn't say ({0}).", e.Message);
             }
-            DispatcherQueue.TryEnqueue(() =>
+            App.Current.Post(() =>
             {
                 if (!open) return;
                 issuer = found;

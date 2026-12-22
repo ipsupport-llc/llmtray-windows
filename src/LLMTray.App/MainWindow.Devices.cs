@@ -18,7 +18,7 @@ public sealed partial class MainWindow
             // After this render, never inside it: the page is being built from this very enumeration.
             cardsAsked = true;
             cardsLooking = true;
-            DispatcherQueue.TryEnqueue(() => _ = LookForCardsAsync(fresh: false));
+            App.Current.Post(() => _ = LookForCardsAsync(fresh: false));
         }
         var choice = app.Settings.RunOn;
         var picker = new ComboBox { MaxWidth = 520 };
@@ -49,7 +49,7 @@ public sealed partial class MainWindow
             if (picker.SelectedItem is ComboBoxItem { Tag: string picked } && picked != App.Current.Settings.RunOn)
             {
                 App.Current.SetRunOn(picked);
-                DispatcherQueue.TryEnqueue(RenderModels);
+                App.Current.Post(RenderModels);
             }
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(picker, L.T("Run models on"));

@@ -83,7 +83,7 @@ public sealed partial class MainWindow : Window
         };
         // A request counted: the Server tab's numbers follow (from the proxy's thread).
         // Only the Usage card's numbers, at most twice a second: the whole tab was made again for every request.
-        App.Current.RequestStatistics.Changed += () => DispatcherQueue.TryEnqueue(OnRequestCounted);
+        App.Current.RequestStatistics.Changed += () => App.Current.Post(OnRequestCounted);
         // The embedder's row (Memory, and Files in projects on Tools) goes once it's downloaded.
         App.Current.DownloadsChanged += _ =>
         {
@@ -123,7 +123,7 @@ public sealed partial class MainWindow : Window
         PageScroller.SizeChanged += (_, e) =>
             PageContent.Width = Math.Max(0, Math.Min(900, e.NewSize.Width - PageScroller.Padding.Left - PageScroller.Padding.Right));
         // A render that waited for the user to leave a field.
-        PageContent.LosingFocus += (_, _) => DispatcherQueue.TryEnqueue(() =>
+        PageContent.LosingFocus += (_, _) => App.Current.Post(() =>
         {
             if (pendingRender && !HasFocusInPage()) RenderPage();
         });

@@ -88,7 +88,7 @@ public sealed partial class MainWindow
                 if (rightAway == memory.Settings.ReadRightAway) return;
                 memory.SetSettings(memory.Settings with { ReadRightAway = rightAway });
                 // Not inside the box's own event: the page is drawn anew (the minutes row comes or goes).
-                DispatcherQueue.TryEnqueue(RenderPage);
+                App.Current.Post(RenderPage);
             };
             rows.Add(Ui.Row(L.T("Read chats"),
                 L.T("When what you wrote is read for notes: a few seconds after each answer, or once the chat has been quiet for a while -- and always when you leave it or quit. Either way it runs in the background only while the model has nothing else to do, and any chat, app or coding agent stops it at once. It never pushes your chat out of the model's prompt cache. Only your own words count, never the answers, files or web pages. Temporary chats and chats with Remember This Chat turned off are never read."),

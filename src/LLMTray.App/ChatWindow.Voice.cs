@@ -89,7 +89,7 @@ sealed partial class ChatWindow
             // Whether it was a hold is decided now, not when the check gets to run.
             var number = pressNumber;
             var wasHold = DateTime.UtcNow - pressedAt >= HoldTime;
-            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            App.Current.Post(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
                 if (pressPointer is null || pressNumber != number) return;
                 pressPointer = null;
@@ -221,7 +221,7 @@ sealed partial class ChatWindow
         }
         var started = recorder;
         // At 30 seconds it stops itself; the clip waits by the field (or goes, when the button is still held and then released).
-        started.Full += () => DispatcherQueue.TryEnqueue(() => { if (recorder == started) FinishRecording(); });
+        started.Full += () => App.Current.Post(() => { if (recorder == started) FinishRecording(); });
         recordingTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         recordingTimer.Tick += (_, _) => RenderRecording();
         recordingTimer.Start();
@@ -394,7 +394,7 @@ sealed partial class ChatWindow
                 var mine = new MediaPlayer { Source = source };
                 (player, playingSource, playingStream) = (mine, source, stream);
                 button.Content = new FontIcon { Glyph = "\uE71A", FontSize = 12 };
-                mine.MediaEnded += (_, _) => DispatcherQueue.TryEnqueue(() =>
+                mine.MediaEnded += (_, _) => App.Current.Post(() =>
                 {
                     if (player != mine) return;
                     StopPlaying();
