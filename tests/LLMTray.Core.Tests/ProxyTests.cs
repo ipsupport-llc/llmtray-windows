@@ -435,6 +435,46 @@ public sealed class ProxyTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task StopBeforeTheLoadBeginsKeepsItFromBeginning()
+    {
+        var checking = new ManualResetEventSlim();
+        var inCheck = new TaskCompletionSource();
+        await using var launcher = new FakeLauncher();
+        await using var h = new ModelHost(launcher, () => [new LlamaBackend("cpu", "cpu")], _ => new ServerOptions(), Path.Combine(root, "logs-stop-check"))
+        {
+            // The model's files are read first (adr/0030): seconds on a slow disk.
+            Check = (_, _) =>
+            {
+                inCheck.TrySetResult();
+                checking.Wait(TimeSpan.FromSeconds(10));
+                return null;
+            },
+        };
+        var load = Task.Run(() => h.LoadAsync(catalog.Models[0]));
+        await inCheck.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await h.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        checking.Set();
+        await Assert.ThrowsAsync<ModelLoadStoppedException>(() => load.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal((HostStatus.Stopped, 0), (h.State.Status, launcher.Starts));
+    }
+
+    [Fact]
+    public async Task AStopThenACancelledSwitchLeavesNothingRunning()
+    {
+        await using var launcher = new FakeLauncher();
+        await using var h = new ModelHost(launcher, () => [new LlamaBackend("cpu", "cpu")], _ => new ServerOptions(), Path.Combine(root, "logs-stop-switch"));
+        using var lease = await h.AcquireAsync(catalog.Models[0], CancellationToken.None);
+        using var gone = new CancellationTokenSource();
+        // The switch waits for the request the lease stands for; its client leaves after the Stop.
+        var other = h.AcquireAsync(catalog.Models[1], gone.Token);
+        await Task.Delay(100);
+        await h.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        await gone.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => other.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal((HostStatus.Stopped, 0), (h.State.Status, launcher.Running));
+    }
+
+    [Fact]
     public async Task SkipsAGpuBackendThatSeesNoGpu()
     {
         await using var counting = new FakeLauncher();
