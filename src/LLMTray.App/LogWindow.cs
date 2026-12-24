@@ -285,7 +285,7 @@ sealed class LogWindow : Window
         var problemsText = problemCount > 0 ? L.F("Problems: {0}", problemCount) : L.T("Problems");
         if (problems.Text != problemsText) problems.Text = problemsText;
         if (rows.Count == 0) items.Clear();
-        var grew = false;
+        var changed = false;
         LogRows.Reconcile(rowIds, visible.Select(LogRows.Id).ToList(),
             at =>
             {
@@ -297,9 +297,9 @@ sealed class LogWindow : Window
                 var row = new EntryRow(this, visible[at]);
                 rows.Insert(at, row);
                 items.Insert(at, row.Element);
-                grew = true;
+                changed = true;
             });
-        for (var i = 0; i < rows.Count; i++) grew |= rows[i].Update(visible[i], expanded.Contains(rowIds[i]));
+        for (var i = 0; i < rows.Count; i++) changed |= rows[i].Update(visible[i], expanded.Contains(rowIds[i]));
         if (rows.Count == 0)
         {
             items.Add(new TextBlock
@@ -324,7 +324,7 @@ sealed class LogWindow : Window
         // A failed save stays said until the next try; then what's shown.
         shown.Text = saveError ?? (visible.Count != entries.Count ? L.F("{0} of {1} shown", visible.Count, entries.Count) : "");
         shown.Foreground = saveError is null ? Ui.Secondary : Ui.Red;
-        if (grew && follow.IsChecked == true) ScrollToEnd();
+        if (changed && follow.IsChecked == true) ScrollToEnd();
     }
 
     void OnHost(HostState state) => RenderStatus();
@@ -441,12 +441,12 @@ sealed class LogWindow : Window
 
         public UIElement Element { get; }
 
-        /// <summary>Shows the entry as it is now, touching only what changed; whether it got longer.</summary>
+        /// <summary>Shows the entry as it is now, touching only what changed; whether anything it says did (Follow then keeps the newest in view).</summary>
         public bool Update(LogEntry entry, bool open)
         {
-            Say(time, entry.Head.Time);
-            Say(message, entry.Head.Message);
-            Say(numbers, entry.Metrics ?? "");
+            var changed = Say(time, entry.Head.Time);
+            changed |= Say(message, entry.Head.Message);
+            changed |= Say(numbers, entry.Metrics ?? "");
             if (level != entry.Head.Level || problem != entry.IsError)
             {
                 level = entry.Head.Level;
@@ -461,13 +461,13 @@ sealed class LogWindow : Window
                 };
                 message.Foreground = entry.IsError ? Ui.Red : entry.Head.Level == LogLevel.Warning ? Ui.Orange : Ui.Resource<Brush>("TextFillColorPrimaryBrush", Ui.Secondary);
             }
-            if (arrow is null) return false;
+            if (arrow is null) return changed;
             var glyph = open ? "\uE70D" : "\uE76C";
             if (arrow.Glyph != glyph) arrow.Glyph = glyph;
             // A request's lines only come: those there stay.
             var wanted = open ? entry.Lines.Count : 0;
             while (lines.Children.Count > wanted) lines.Children.RemoveAt(lines.Children.Count - 1);
-            var grew = lines.Children.Count < wanted;
+            changed |= lines.Children.Count < wanted;
             for (var i = lines.Children.Count; i < wanted; i++)
             {
                 lines.Children.Add(new TextBlock
@@ -482,13 +482,15 @@ sealed class LogWindow : Window
                 });
             }
             // The last one may have been read while it was being written.
-            for (var i = 0; i < wanted; i++) Say((TextBlock)lines.Children[i], $"{entry.Lines[i].Time}  {entry.Lines[i].Message}");
-            return grew;
+            for (var i = 0; i < wanted; i++) changed |= Say((TextBlock)lines.Children[i], $"{entry.Lines[i].Time}  {entry.Lines[i].Message}");
+            return changed;
         }
 
-        static void Say(TextBlock block, string text)
+        static bool Say(TextBlock block, string text)
         {
-            if (block.Text != text) block.Text = text;
+            if (block.Text == text) return false;
+            block.Text = text;
+            return true;
         }
     }
 
