@@ -35,10 +35,14 @@ sealed class LogWindow : Window
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
     readonly HashSet<string> expanded = [];
     IReadOnlyList<LogEntry> entries = [];
-    /// <summary>The rows shown, kept: a refresh adds the new ones and changes the last, and the rest stay where they are.</summary>
-    readonly System.Collections.ObjectModel.ObservableCollection<UIElement> rows = [];
-    /// <summary>What each shown row was drawn from (its key), in the same order.</summary>
-    readonly List<string> rowKeys = [];
+    /// <summary>What the list holds: the rows' elements, or one line saying why there are none.</summary>
+    readonly System.Collections.ObjectModel.ObservableCollection<UIElement> items = [];
+    /// <summary>The rows shown, kept: a refresh adds the new ones and changes the texts of one that changed, in place.</summary>
+    readonly List<EntryRow> rows = [];
+    /// <summary>What each shown row is (<see cref="LogRows.Id"/>), in the same order.</summary>
+    readonly List<string> rowIds = [];
+    /// <summary>The status bar's counts as last drawn.</summary>
+    (int Requests, int Errors, int Warnings)? drawnCounts;
     long lastLength = -1;
     DateTime lastWrite;
     /// <summary>Clear Log: what the file held then isn't shown (the file itself is the server's, still being written).</summary>
@@ -56,7 +60,9 @@ sealed class LogWindow : Window
         scopes.Items.Add(requests);
         scopes.Items.Add(problems);
         scopes.SelectedItem = all;
-        list.ItemsSource = rows;
+        list.ItemsSource = items;
+        // Rows come and go as they are: no fading or sliding for every line of a log.
+        list.ItemContainerTransitions = [];
         scopes.SelectionChanged += (_, _) => Render();
         search.TextChanged += (_, _) => Render();
         ToolTipService.SetToolTip(follow, L.T("Follow: keep the newest in view"));
@@ -120,18 +126,19 @@ sealed class LogWindow : Window
 
         Size(980, 640);
         timer.Tick += (_, _) => Refresh();
-        App.Current.HostChanged += _ => RenderStatus();
+        App.Current.HostChanged += OnHost;
+        Closed += (_, _) => App.Current.HostChanged -= OnHost;
         // Closing hides it: the app keeps one log window.
         AppWindow.Closing += (sender, args) =>
         {
             timer.Stop();
-            if (App.Current.Quitting) return;
+            if (App.Current.Quitting || forCheck) return;
             args.Cancel = true;
             sender.Hide();
         };
         Activated += (_, e) =>
         {
-            if (e.WindowActivationState != WindowActivationState.Deactivated && !timer.IsEnabled)
+            if (e.WindowActivationState != WindowActivationState.Deactivated && !timer.IsEnabled && !forCheck)
             {
                 timer.Start();
                 Refresh();
@@ -194,8 +201,13 @@ sealed class LogWindow : Window
         try
         {
             using var stream = new FileStream(App.Current.Host.LogFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            stream.Seek(Math.Min(stream.Length, Math.Max(from, stream.Length - TailBytes)), SeekOrigin.Begin);
+            var start = Math.Min(stream.Length, Math.Max(from, stream.Length - TailBytes));
+            // From inside a line (a byte earlier, in case it's just at one's start): the rest of it isn't a line,
+            // and it would be another one every time the log grew.
+            var inside = start > from;
+            stream.Seek(inside ? start - 1 : start, SeekOrigin.Begin);
             using var reader = new StreamReader(stream);
+            if (inside) reader.ReadLine();
             return reader.ReadToEnd();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -261,11 +273,10 @@ sealed class LogWindow : Window
     }
 
     /// <summary>
-    /// The rows brought in line with the entries shown, changing as little as
-    /// it can: rows that scrolled out of the log's tail go from the top, the
-    /// ones that are the same stay, the rest are made from where they differ.
-    /// The whole list was made again every second the log grew, so rows
-    /// blinked and a place scrolled back to was lost.
+    /// The rows brought in line with the entries shown, changing as little as it can. While a model
+    /// answers, its request's row changes every second and lines come after it: that row's texts change
+    /// in place and the new lines are added; the rest isn't touched. (Every row from the request on was
+    /// made again, so the log blinked and a selection or a place scrolled back to was lost.)
     /// </summary>
     void Render()
     {
@@ -273,78 +284,100 @@ sealed class LogWindow : Window
         var problemCount = entries.Count(e => e.IsProblem);
         var problemsText = problemCount > 0 ? L.F("Problems: {0}", problemCount) : L.T("Problems");
         if (problems.Text != problemsText) problems.Text = problemsText;
-        var keys = visible.Select(RowKey).ToList();
-        if (keys.Count == 0)
-        {
-            keys.Add(entries.Count == 0 ? "empty" : "no match");
-        }
-        // The tail of the log moved on: what's gone from its top goes from the list's top. Where the
-        // new list starts among the rows is where the most of it lines up (two alike entries can't fool it).
-        var start = -1;
-        var longest = 0;
-        // Bounded: a log of one line repeated would otherwise be compared with itself over and over.
-        var tries = 0;
-        for (var s = 0; s < rowKeys.Count && keys.Count > 0 && tries < 32; s++)
-        {
-            if (rowKeys[s] != keys[0]) continue;
-            tries++;
-            var n = 0;
-            while (s + n < rowKeys.Count && n < keys.Count && rowKeys[s + n] == keys[n]) n++;
-            if (n > longest)
+        if (rows.Count == 0) items.Clear();
+        var grew = false;
+        LogRows.Reconcile(rowIds, visible.Select(LogRows.Id).ToList(),
+            at =>
             {
-                longest = n;
-                start = s;
-            }
-            // Lined up to the end of the rows, or the whole new list: nothing can line up better.
-            if (s + n == rowKeys.Count || n == keys.Count) break;
-        }
-        if (start > 0)
+                rows.RemoveAt(at);
+                items.RemoveAt(at);
+            },
+            at =>
+            {
+                var row = new EntryRow(this, visible[at]);
+                rows.Insert(at, row);
+                items.Insert(at, row.Element);
+                grew = true;
+            });
+        for (var i = 0; i < rows.Count; i++) grew |= rows[i].Update(visible[i], expanded.Contains(rowIds[i]));
+        if (rows.Count == 0)
         {
-            for (var i = 0; i < start; i++) rows.RemoveAt(0);
-            rowKeys.RemoveRange(0, start);
-        }
-        var same = 0;
-        while (same < keys.Count && same < rowKeys.Count && keys[same] == rowKeys[same]) same++;
-        while (rows.Count > same)
-        {
-            rows.RemoveAt(rows.Count - 1);
-            rowKeys.RemoveAt(rowKeys.Count - 1);
-        }
-        var added = keys.Count > same;
-        for (var i = same; i < keys.Count; i++)
-        {
-            rows.Add(visible.Count == 0
-                ? new TextBlock
-                {
-                    Text = entries.Count == 0 ? L.T("No server log yet. It starts when a model loads.") : L.T("Nothing matches."),
-                    Foreground = Ui.Secondary,
-                    Margin = new Thickness(12),
-                }
-                : Row(visible[i]));
-            rowKeys.Add(keys[i]);
+            items.Add(new TextBlock
+            {
+                Text = entries.Count == 0 ? L.T("No server log yet. It starts when a model loads.") : L.T("Nothing matches."),
+                Foreground = Ui.Secondary,
+                Margin = new Thickness(12),
+            });
         }
 
         var errors = entries.Count(e => e.IsError);
         var warnings = problemCount - errors;
         var requestCount = entries.Count(e => e.Kind == LogKind.Request);
-        counts.Inlines.Clear();
-        counts.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = L.F("Requests: {0}", requestCount) + "   ", Foreground = Ui.Secondary });
-        counts.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = $"✕ {errors}   ", Foreground = errors > 0 ? Ui.Red : Ui.Secondary });
-        counts.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = $"⚠ {warnings}", Foreground = warnings > 0 ? Ui.Orange : Ui.Secondary });
+        if (drawnCounts != (requestCount, errors, warnings))
+        {
+            drawnCounts = (requestCount, errors, warnings);
+            counts.Inlines.Clear();
+            counts.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = L.F("Requests: {0}", requestCount) + "   ", Foreground = Ui.Secondary });
+            counts.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = $"✕ {errors}   ", Foreground = errors > 0 ? Ui.Red : Ui.Secondary });
+            counts.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = $"⚠ {warnings}", Foreground = warnings > 0 ? Ui.Orange : Ui.Secondary });
+        }
         // A failed save stays said until the next try; then what's shown.
         shown.Text = saveError ?? (visible.Count != entries.Count ? L.F("{0} of {1} shown", visible.Count, entries.Count) : "");
         shown.Foreground = saveError is null ? Ui.Secondary : Ui.Red;
-        if (added && follow.IsChecked == true) ScrollToEnd();
+        if (grew && follow.IsChecked == true) ScrollToEnd();
     }
 
-    /// <summary>What a row shows of its entry: a request's summary grows as it runs; an opened one shows its lines.</summary>
-    string RowKey(LogEntry entry)
+    void OnHost(HostState state) => RenderStatus();
+
+    bool forCheck;
+
+    /// <summary>
+    /// CI's check (Screenshots.cs): a made-up request reports as it runs, with lines after it. Every row and
+    /// every line of an opened request must stay the same object. A line for steady.txt, starting with FAIL when not.
+    /// </summary>
+    internal string SteadyCheck()
     {
-        // A standalone line has no lines of its own: its head is all of it.
-        var first = entry.Lines.Count > 0 ? entry.Lines[0] : entry.Head;
-        var last = entry.Lines.Count > 0 ? entry.Lines[^1] : entry.Head;
-        var id = entry.Kind == LogKind.Request ? first.Time + "|" + first.Message : "";
-        return $"{entry.Kind}|{entry.Head.Level}|{entry.Head.Time}|{entry.Head.Message}|{entry.Lines.Count}|{last.Time}|{last.Message}|{entry.Metrics}|{entry.IsProblem}|{(id.Length > 0 && expanded.Contains(id))}";
+        forCheck = true;
+        timer.Stop();
+        search.Text = "";
+        List<string> log =
+        [
+            "0.01.000.000 I srv  start: the model is ready",
+            "0.02.000.000 I slot launch_slot_: id  0 | task 7 | processing task, is_child = 0",
+            "0.02.010.000 I srv  update_slots: working",
+            "0.02.020.000 W srv  update_slots: a warning after the request",
+        ];
+        void Show()
+        {
+            entries = LlamaLog.Parse(log);
+            Render();
+        }
+        Show();
+        expanded.Add(rowIds[1]);
+        Render();
+        var before = items.ToList();
+        var opened = ((StackPanel)((StackPanel)items[1]).Children[1]).Children.ToList();
+        for (var i = 1; i <= 5; i++)
+        {
+            log.Add($"0.0{2 + i}.000.000 I slot print_timing: id  0 | task 7 | n_gen = {i * 50}, tg = 16.77 t/s");
+            log.Add($"0.0{2 + i}.500.000 I srv  update_slots: line {i} after it");
+            Show();
+        }
+        log.Add("0.08.000.000 I slot      release: id  0 | task 7 | stop processing: n_tokens = 270, truncated = 0");
+        Show();
+        var lines = ((StackPanel)((StackPanel)items[1]).Children[1]).Children;
+        if (items.Count != before.Count + 5) return $"FAIL: server log: {items.Count} rows, not {before.Count + 5}";
+        if (!before.SequenceEqual(items.Take(before.Count))) return "FAIL: server log: rows were made again while a request ran";
+        if (lines.Count != opened.Count + 6 || !opened.SequenceEqual(lines.Take(opened.Count))) return "FAIL: server log: an opened request's lines were made again";
+        return "ok: server log keeps its rows while a request runs";
+    }
+
+    /// <summary>The check's own window, not the app's one: closed, not hidden.</summary>
+    internal void CloseAfterCheck()
+    {
+        forCheck = true;
+        timer.Stop();
+        Close();
     }
 
     void RenderStatus()
@@ -356,69 +389,90 @@ sealed class LogWindow : Window
 
     void ScrollToEnd()
     {
-        if (rows.Count > 0) list.ScrollIntoView(rows[^1]);
+        if (items.Count > 0) list.ScrollIntoView(items[^1]);
     }
 
-    /// <summary>One entry: time, a level mark, the message, a request's numbers; its lines when opened.</summary>
-    UIElement Row(LogEntry entry)
+    /// <summary>One entry: time, a level mark, the message, a request's numbers; its lines when opened. Made once, then changed in place.</summary>
+    sealed class EntryRow
     {
-        // A request is known by its first line's time: its summary changes as it runs.
-        var id = entry.Kind == LogKind.Request ? entry.Lines[0].Time + "|" + entry.Lines[0].Message : "";
-        var open = entry.Kind == LogKind.Request && expanded.Contains(id);
-        var grid = new Grid { ColumnSpacing = 8, Padding = new Thickness(0, 2, 0, 2) };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(96) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        readonly FontIcon? arrow;
+        readonly TextBlock time = new() { FontFamily = Ui.Mono, FontSize = 12, Foreground = Ui.Tertiary };
+        readonly TextBlock marker = new() { FontSize = 12 };
+        readonly TextBlock message = new() { FontFamily = Ui.Mono, FontSize = 12, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+        readonly TextBlock numbers = new() { FontFamily = Ui.Mono, FontSize = 12, Foreground = Ui.Secondary };
+        readonly StackPanel lines = new();
+        LogLevel? level;
+        bool? problem;
 
-        if (entry.Kind == LogKind.Request)
+        public EntryRow(LogWindow window, LogEntry entry)
         {
-            grid.Children.Add(new FontIcon { Glyph = open ? "" : "", FontSize = 9, Foreground = Ui.Secondary });
-        }
-        var time = new TextBlock { Text = entry.Head.Time, FontFamily = Ui.Mono, FontSize = 12, Foreground = Ui.Tertiary };
-        Grid.SetColumn(time, 1);
-        grid.Children.Add(time);
-        var (mark, brush) = entry switch
-        {
-            { IsError: true } => ("✕", Ui.Red),
-            { Head.Level: LogLevel.Warning } => ("⚠", Ui.Orange),
-            { Kind: LogKind.Request } => ("↳", Ui.Accent),
-            { Head.Level: LogLevel.Debug } => ("·", Ui.Tertiary),
-            _ => ("", Ui.Secondary),
-        };
-        var marker = new TextBlock { Text = mark, Foreground = brush, FontSize = 12 };
-        Grid.SetColumn(marker, 2);
-        grid.Children.Add(marker);
-        var message = new TextBlock
-        {
-            Text = entry.Head.Message,
-            FontFamily = Ui.Mono,
-            FontSize = 12,
-            TextWrapping = TextWrapping.Wrap,
-            IsTextSelectionEnabled = true,
-            Foreground = entry.IsError ? Ui.Red : entry.Head.Level == LogLevel.Warning ? Ui.Orange : Ui.Resource<Brush>("TextFillColorPrimaryBrush", Ui.Secondary),
-            FontWeight = entry.Kind == LogKind.Request ? FontWeights.SemiBold : FontWeights.Normal,
-        };
-        Grid.SetColumn(message, 3);
-        grid.Children.Add(message);
-        if (entry.Metrics is { } metrics)
-        {
-            var numbers = new TextBlock { Text = metrics, FontFamily = Ui.Mono, FontSize = 12, Foreground = Ui.Secondary };
-            Grid.SetColumn(numbers, 4);
-            grid.Children.Add(numbers);
-        }
-
-        if (entry.Kind != LogKind.Request) return grid;
-        var stack = new StackPanel();
-        stack.Children.Add(grid);
-        if (open)
-        {
-            foreach (var line in entry.Lines)
+            var grid = new Grid { ColumnSpacing = 8, Padding = new Thickness(0, 2, 0, 2) };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(96) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var cells = new FrameworkElement[] { time, marker, message, numbers };
+            for (var i = 0; i < cells.Length; i++)
             {
-                stack.Children.Add(new TextBlock
+                Grid.SetColumn(cells[i], i + 1);
+                grid.Children.Add(cells[i]);
+            }
+            Element = grid;
+            if (entry.Kind != LogKind.Request) return;
+            message.FontWeight = FontWeights.SemiBold;
+            arrow = new FontIcon { FontSize = 9, Foreground = Ui.Secondary };
+            grid.Children.Add(arrow);
+            var stack = new StackPanel();
+            stack.Children.Add(grid);
+            stack.Children.Add(lines);
+            Element = stack;
+            // A request is known by its first line: its summary changes as it runs.
+            var id = LogRows.Id(entry);
+            grid.Tapped += (_, _) =>
+            {
+                if (!window.expanded.Add(id)) window.expanded.Remove(id);
+                var keep = window.follow.IsChecked;
+                window.follow.IsChecked = false;
+                window.Render();
+                window.follow.IsChecked = keep;
+            };
+        }
+
+        public UIElement Element { get; }
+
+        /// <summary>Shows the entry as it is now, touching only what changed; whether it got longer.</summary>
+        public bool Update(LogEntry entry, bool open)
+        {
+            Say(time, entry.Head.Time);
+            Say(message, entry.Head.Message);
+            Say(numbers, entry.Metrics ?? "");
+            if (level != entry.Head.Level || problem != entry.IsError)
+            {
+                level = entry.Head.Level;
+                problem = entry.IsError;
+                (marker.Text, marker.Foreground) = entry switch
                 {
-                    Text = $"{line.Time}  {line.Message}",
+                    { IsError: true } => ("✕", Ui.Red),
+                    { Head.Level: LogLevel.Warning } => ("⚠", Ui.Orange),
+                    { Kind: LogKind.Request } => ("↳", Ui.Accent),
+                    { Head.Level: LogLevel.Debug } => ("·", Ui.Tertiary),
+                    _ => ("", Ui.Secondary),
+                };
+                message.Foreground = entry.IsError ? Ui.Red : entry.Head.Level == LogLevel.Warning ? Ui.Orange : Ui.Resource<Brush>("TextFillColorPrimaryBrush", Ui.Secondary);
+            }
+            if (arrow is null) return false;
+            var glyph = open ? "\uE70D" : "\uE76C";
+            if (arrow.Glyph != glyph) arrow.Glyph = glyph;
+            // A request's lines only come: those there stay.
+            var wanted = open ? entry.Lines.Count : 0;
+            while (lines.Children.Count > wanted) lines.Children.RemoveAt(lines.Children.Count - 1);
+            var grew = lines.Children.Count < wanted;
+            for (var i = lines.Children.Count; i < wanted; i++)
+            {
+                lines.Children.Add(new TextBlock
+                {
+                    Text = $"{entry.Lines[i].Time}  {entry.Lines[i].Message}",
                     FontFamily = Ui.Mono,
                     FontSize = 11,
                     Foreground = Ui.Secondary,
@@ -427,16 +481,15 @@ sealed class LogWindow : Window
                     Margin = new Thickness(22, 0, 0, 0),
                 });
             }
+            // The last one may have been read while it was being written.
+            for (var i = 0; i < wanted; i++) Say((TextBlock)lines.Children[i], $"{entry.Lines[i].Time}  {entry.Lines[i].Message}");
+            return grew;
         }
-        grid.Tapped += (_, _) =>
+
+        static void Say(TextBlock block, string text)
         {
-            if (!expanded.Add(id)) expanded.Remove(id);
-            var keep = follow.IsChecked;
-            follow.IsChecked = false;
-            Render();
-            follow.IsChecked = keep;
-        };
-        return stack;
+            if (block.Text != text) block.Text = text;
+        }
     }
 
     static IEnumerable<string> Text(LogEntry e) =>
