@@ -449,15 +449,14 @@ public partial class App : Application
     /// <summary>The app's window (adr/0014): the chat.</summary>
     public void ShowWindow() => ShowChat();
 
-    /// <summary>Settings, on a tab if given, with the download window over it if asked.</summary>
-    public void ShowSettings(string? page = null, bool getModels = false)
+    /// <summary>Settings, on a tab if given.</summary>
+    public void ShowSettings(string? page = null)
     {
         if (Quitting) return;
         window ??= new MainWindow();
         window.AppWindow.Show();
         window.Activate();
         if (page is not null) window.ShowPage(page);
-        if (getModels) _ = window.GetModelsAsync();
     }
 
     internal MainWindow? SettingsWindow => window;
@@ -465,6 +464,25 @@ public partial class App : Application
     internal SetupWindow? SetupWizardWindow => setupWindow;
 
     internal AboutWindow? About => about;
+
+    ModelsWindow? models;
+
+    /// <summary>Get models (adr/0031): one window of its own, whatever it was opened from.</summary>
+    internal ModelsWindow? ShowModels()
+    {
+        if (Quitting) return null;
+        if (models is null)
+        {
+            var opened = models = new ModelsWindow();
+            opened.Closed += (_, _) =>
+            {
+                if (models == opened) models = null;
+            };
+        }
+        models.AppWindow.Show();
+        models.Activate();
+        return models;
+    }
 
     public void ShowAbout()
     {
@@ -977,7 +995,7 @@ public partial class App : Application
             Checked: running && state.Model?.FullPath == model.FullPath)).ToList();
         if (models.Count == 0) choices.Add(new(L.T("No models in the models folder"), Enabled: false));
         choices.Add(TrayMenuItem.Separator);
-        choices.Add(new(L.T("Get Models…"), () => { ShowChat(); _ = chatWindow?.GetModelsAsync(); }));
+        choices.Add(new(L.T("Get Models…"), () => ShowModels()));
         items.Add(new(L.T("Select Model"), Items: choices));
         items.Add(TrayMenuItem.Separator);
         if (running) items.Add(new(L.T("Stop the model"), () => _ = StopAsync()));
@@ -1029,6 +1047,7 @@ public partial class App : Application
         // The windows open where they are now next time (those already closed noted it then).
         if (chatWindow is { } chat && chat.AppWindow.IsVisible) Ui.RememberPlace(chat, "chat");
         if (window is { } settings && settings.AppWindow.IsVisible) Ui.RememberPlace(settings, "settings");
+        if (models is { } getting) Ui.RememberPlace(getting, "models");
         Quitting = true;
         try
         {
@@ -1060,6 +1079,7 @@ public partial class App : Application
             launcher?.Dispose();
             windowsClosed = true;
             about?.Close();
+            models?.Close();
             log?.Close();
             chatWindow?.Close();
             window?.Close();

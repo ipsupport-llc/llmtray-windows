@@ -99,8 +99,8 @@ try {
     if ([string]::IsNullOrWhiteSpace($text)) { throw 'empty answer' }
     Save-Screenshot '2-loaded'
 
-    # The download window, through UI Automation: opened, given time for
-    # its reachability check, photographed, closed.
+    # The Get models window, through UI Automation: opened, given time for
+    # its lists, photographed, closed.
     try {
         Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
         $auto = [System.Windows.Automation.AutomationElement]
@@ -114,9 +114,9 @@ try {
         $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
         Start-Sleep -Seconds 10
         Save-Screenshot '3-get-models'
-        $cancel = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
-            (New-Object System.Windows.Automation.PropertyCondition($name, 'Cancel')))
-        $cancel.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $models = $auto::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Children,
+            (New-Object System.Windows.Automation.PropertyCondition($name, "Get models $([char]0x2014) LLMTray")))
+        $models.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
     }
     catch {
         Write-Host "download window not checked: $_"

@@ -10,6 +10,7 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Downloads\featured-models.json" LogicalName="LLMTray.Core.featured-models.json" />
+    <EmbeddedResource Include="Downloads\llama-architectures.txt" LogicalName="LLMTray.Core.llama-architectures.txt" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="LLMTray.Core.Tests" />

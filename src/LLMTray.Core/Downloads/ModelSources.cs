@@ -12,6 +12,21 @@ public sealed record RemoteFile(string Name, long Size, string? Sha256 = null)
 {
     public bool IsGguf => Name.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase);
     public bool IsProjector => Name.Contains("mmproj", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// A model to load, not one of the files published beside it: a vision projector, an MTP drafter, or the
+    /// importance matrix the quantization was made with (<c>imatrix-….gguf</c>, <c>….imatrix.gguf</c>).
+    /// </summary>
+    public bool IsModel
+    {
+        get
+        {
+            var file = Name[(Name.LastIndexOf('/') + 1)..];
+            return IsGguf && !IsProjector && !Models.ModelCatalog.IsDraft(file)
+                && !file.StartsWith("imatrix", StringComparison.OrdinalIgnoreCase)
+                && !file.EndsWith(".imatrix.gguf", StringComparison.OrdinalIgnoreCase);
+        }
+    }
 }
 
 /// <summary>Where models come from. Some networks reach only one of them (a corporate firewall).</summary>
@@ -43,10 +58,17 @@ public interface IModelSource
     /// <c>owner/words</c>. Each hit's <see cref="SearchHit.Repository"/> is what <see cref="ListAsync"/> takes.
     /// </summary>
     Task<IReadOnlyList<SearchHit>> SearchAsync(string query, CancellationToken cancellationToken);
+
+    /// <summary>The chat models LLMTray's makers have published here as GGUF, newest first: asked live, so a new one needs no update.</summary>
+    Task<IReadOnlyList<SearchHit>> OursAsync(CancellationToken cancellationToken);
+
+    /// <summary>The architecture a GGUF file names in its header (its first bytes are read); null when it can't be told.</summary>
+    Task<string?> ArchitectureAsync(string repository, string file, CancellationToken cancellationToken);
 }
 
 /// <summary>A repository found by a search; <see cref="Size"/> when the source says it.</summary>
-public sealed record SearchHit(string Repository, string Title, long? Downloads, long? Size = null);
+/// <param name="Architecture">Its GGUF architecture (<c>lfm3</c>), when the source says it: what llama.cpp must know to load it.</param>
+public sealed record SearchHit(string Repository, string Title, long? Downloads, long? Size = null, string? Architecture = null);
 
 public sealed class HuggingFaceSource(HttpClient http, Uri? baseUri = null) : IModelSource
 {
@@ -131,12 +153,27 @@ public sealed class HuggingFaceSource(HttpClient http, Uri? baseUri = null) : IM
         query = query.Trim();
         if (query.Length == 0) return [];
         // Its search matches the whole id, so "owner/part" and a bare owner both find their repositories.
-        var url = new Uri(root, $"api/models?search={Uri.EscapeDataString(query)}&filter=gguf&sort=downloads&direction=-1&limit=30");
+        return await FindAsync($"search={Uri.EscapeDataString(query)}&sort=downloads&direction=-1&limit=30", cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<SearchHit>> OursAsync(CancellationToken cancellationToken) =>
+        await FindAsync($"author={Publisher.HuggingFace}&sort=createdAt&direction=-1&limit=100", cancellationToken).ConfigureAwait(false);
+
+    /// <summary>GGUF repositories only, and of those not the image, speech and embedding models: nothing here can chat with them.</summary>
+    async Task<IReadOnlyList<SearchHit>> FindAsync(string query, CancellationToken cancellationToken)
+    {
+        var url = new Uri(root, $"api/models?{query}&filter=gguf&expand[]=downloads&expand[]=pipeline_tag&expand[]=gguf");
         var json = await GetJsonAsync(http, url, cancellationToken).ConfigureAwait(false);
         return Shape(url, () => json.AsArray().OfType<JsonObject>()
-            .Select(m => new SearchHit(m["id"]!.GetValue<string>(), m["id"]!.GetValue<string>(), m["downloads"]?.GetValue<long>()))
+            .Select(m => (Id: m["id"]!.GetValue<string>(), Downloads: m["downloads"]?.GetValue<long>(),
+                Task: m["pipeline_tag"]?.GetValue<string>(), Architecture: (m["gguf"] as JsonObject)?["architecture"]?.GetValue<string>()))
+            .Where(m => ChatModels.CanChat(m.Task, m.Architecture))
+            .Select(m => new SearchHit(m.Id, m.Id, m.Downloads, null, m.Architecture))
             .ToList());
     }
+
+    public async Task<string?> ArchitectureAsync(string repository, string file, CancellationToken cancellationToken) =>
+        await GgufHeader.ArchitectureAsync(http, await FileUrlAsync(repository, file, cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
 
     /// <summary>How a source names a repository, for "not found" (Hugging Face's form by default).</summary>
     internal const string HubForm = "owner/model-GGUF", KaggleForm = "owner/model/gguf/variation";
@@ -291,10 +328,25 @@ public sealed class KaggleSource(HttpClient http, Uri? baseUri = null) : IModelS
         var (owner, words) = slash < 0 ? ((string?)null, query) : (query[..slash], query[(slash + 1)..].Split('/')[0]);
         var query0 = $"list?search={Uri.EscapeDataString(words)}&sortBy=downloadCount&pageSize=50"
             + (owner is null ? "" : $"&owner={Uri.EscapeDataString(owner)}");
+        return await FindAsync(query0, owner, 30, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<SearchHit>> OursAsync(CancellationToken cancellationToken) =>
+        // Kaggle doesn't say what a model is for: of our own we know by the name.
+        (await FindAsync($"list?owner={Publisher.Kaggle}&sortBy=publishTime&pageSize=50", Publisher.Kaggle, 200, cancellationToken).ConfigureAwait(false))
+            .Where(h => ChatModels.IsOurChat(h.Repository))
+            // Its publishTime order is oldest first: turned around by model, each one's variations as they are.
+            .GroupBy(h => string.Join('/', h.Repository.Split('/').Take(2))).Reverse().SelectMany(g => g).ToList();
+
+    public async Task<string?> ArchitectureAsync(string repository, string file, CancellationToken cancellationToken) =>
+        await GgufHeader.ArchitectureAsync(http, await FileUrlAsync(repository, file, cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+
+    async Task<IReadOnlyList<SearchHit>> FindAsync(string query0, string? owner, int most, CancellationToken cancellationToken)
+    {
         var hits = new List<SearchHit>();
         string? token = null;
         // Most models aren't GGUF: a few pages, so a match past the first 50 is still found.
-        for (var page = 0; page < 4 && hits.Count < 30; page++)
+        for (var page = 0; page < 4 && hits.Count < most; page++)
         {
             var url = new Uri(root, query0 + (token is null ? "" : $"&pageToken={Uri.EscapeDataString(token)}"));
             List<SearchHit> found;

@@ -69,6 +69,16 @@ public sealed class DownloadQueue(ModelDownloader downloader)
         lock (sync) return current?.Title == title || pending.Any(j => j.Title == title);
     }
 
+    /// <summary>
+    /// The job that runs or waits and writes this file, whatever its title: two repositories can hold
+    /// files of one name, and a job from the wizard or <c>llmtray pull</c> has a title of its own.
+    /// </summary>
+    public DownloadJob? Find(string destination)
+    {
+        bool Writes(DownloadJob j) => j.Items.Any(i => string.Equals(i.Destination, destination, StringComparison.OrdinalIgnoreCase));
+        lock (sync) return current is { } c && Writes(c) ? c : pending.FirstOrDefault(Writes);
+    }
+
     /// <summary>Forgets the last result (the user closed its notice).</summary>
     public void Dismiss()
     {
