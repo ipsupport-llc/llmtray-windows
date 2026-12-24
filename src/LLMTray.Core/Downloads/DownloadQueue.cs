@@ -69,6 +69,12 @@ public sealed class DownloadQueue(ModelDownloader downloader)
         lock (sync) return current?.Title == title || pending.Any(j => j.Title == title);
     }
 
+    /// <summary>The job that runs, then those that wait.</summary>
+    public IReadOnlyList<DownloadJob> Jobs
+    {
+        get { lock (sync) return current is { } c ? [c, .. pending] : [.. pending]; }
+    }
+
     /// <summary>
     /// The job that runs or waits and writes this file, whatever its title: two repositories can hold
     /// files of one name, and a job from the wizard or <c>llmtray pull</c> has a title of its own.

@@ -412,6 +412,8 @@ public sealed class DownloadTests : IAsyncDisposable
         Assert.Equal(["small", "big"], ours.Select(c => c.Name));
         Assert.Equal(110, ours[1].Size);
         Assert.Equal(["big-00001-of-00002.gguf", "big-00002-of-00002.gguf"], ours[1].Parts.Select(p => p.Name));
+        // The same model whole and in parts: two choices.
+        Assert.Equal([1, 2], ModelChoice.Of([F("m.gguf", 10), F("m-00001-of-00002.gguf", 6), F("m-00002-of-00002.gguf", 6)]).Select(c => c.Parts.Count));
         // Someone else's "assistant" may be a model.
         Assert.Contains("x-assistant-q8", ModelChoice.Of(files).Select(c => c.Name));
         Assert.Equal("mmproj-q8.gguf", ModelChoice.Projector(files)!.Name);
@@ -427,6 +429,7 @@ public sealed class DownloadTests : IAsyncDisposable
         var (first, second) = (Job("one"), Job("two"));
         queue.Enqueue(first);
         queue.Enqueue(second);
+        Assert.Equal([first, second], queue.Jobs);
         // Two repositories' files of one name are two downloads.
         Assert.Same(first, queue.Find(first.Items[0].Destination));
         Assert.Same(second, queue.Find(second.Items[0].Destination.ToUpperInvariant()));

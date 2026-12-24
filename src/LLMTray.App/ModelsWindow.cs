@@ -94,6 +94,8 @@ sealed class ModelsWindow : Window
         {
             App.Current.SetDownloadSource(Source);
             RenderReach();
+            // The other source's hits aren't this one's: nothing of them is left to press while the new ones come.
+            Show([], null);
             Ask();
         };
         search.TextChanged += (_, _) => Ask(typing: true);
@@ -101,12 +103,17 @@ sealed class ModelsWindow : Window
         {
             if (e.Key != Windows.System.VirtualKey.Enter) return;
             e.Handled = true;
-            Ask();
+            Ask(entered: true);
         };
         elsewhere.Click += (_, _) => scopes.SelectedItem = everyone;
 
         App.Current.DownloadsChanged += OnDownloads;
         App.Current.ModelsChanged += OnModels;
+        // Back from Explorer, where files may have been deleted: the free space is looked at again.
+        Activated += (_, e) =>
+        {
+            if (e.WindowActivationState != WindowActivationState.Deactivated && !IsClosed) OnModels();
+        };
         AppWindow.Closing += (_, _) =>
         {
             if (!App.Current.Quitting) Ui.RememberPlace(this, "models");
@@ -189,9 +196,9 @@ sealed class ModelsWindow : Window
     }
 
     /// <summary>What the scope, the source and the words ask for now.</summary>
-    void Ask(bool typing = false) => _ = AskAsync(typing);
+    void Ask(bool typing = false, bool entered = false) => _ = AskAsync(typing, entered);
 
-    async Task AskAsync(bool typing)
+    async Task AskAsync(bool typing, bool entered)
     {
         var mine = ++asked;
         var kind = Source;
@@ -200,7 +207,7 @@ sealed class ModelsWindow : Window
         try
         {
             if (scopes.SelectedItem == ours) await ShowOursAsync(mine, kind, words);
-            else await FindAsync(mine, kind, words, typing);
+            else await FindAsync(mine, kind, words, typing, entered);
         }
         catch (OperationCanceledException) when (IsClosed)
         {
@@ -233,14 +240,15 @@ sealed class ModelsWindow : Window
                 var live = hits.Select(h => new Repository(this, kind, h, known.FirstOrDefault(m => m.Is(kind, h.Repository)))).ToList();
                 // Newest first; what this version can't run goes under what it can.
                 rows = [.. live.Where(r => r.Runs), .. rows.Where(r => !live.Any(l => l.Featured == r.Featured)), .. live.Where(r => !r.Runs)];
-                published[kind] = rows;
+                // Asked twice (typed while the first was on its way): the first answer's rows stay, with what was opened in them.
+                if (!published.TryAdd(kind, rows)) rows = published[kind];
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
                 problem = e.Message;
             }
             // Typed or switched meanwhile: that one shows them.
-            if (mine != asked) return;
+            if (mine != asked || IsClosed) return;
         }
         var match = Matching(rows, words);
         Show(match, match.Count == 0 ? problem ?? L.T("Nothing matches.") : null, offerEveryone: match.Count == 0 && words.Length > 0);
@@ -263,7 +271,7 @@ sealed class ModelsWindow : Window
         return rows.Where(r => each.All(w => r.Words.Contains(w, StringComparison.CurrentCultureIgnoreCase))).ToList();
     }
 
-    async Task FindAsync(int mine, DownloadSource kind, string words, bool typing)
+    async Task FindAsync(int mine, DownloadSource kind, string words, bool typing, bool entered)
     {
         if (words.Length < 2)
         {
@@ -276,11 +284,17 @@ sealed class ModelsWindow : Window
         busy.Visibility = Visibility.Visible;
         nothing.Visibility = Visibility.Collapsed;
         var source = App.Current.Sources[kind];
-        var hits = (await source.SearchAsync(words, closed.Token)).ToList();
+        var named = IsName(source, words);
+        // A Kaggle handle or an HF revision is one exact repository, which a search would answer with its other versions.
+        var exact = named && (kind == DownloadSource.Kaggle || words.Contains('@'));
+        var hits = exact ? [] : (await source.SearchAsync(words, closed.Token)).ToList();
         if (mine != asked || IsClosed) return;
-        // A full name nothing was found for (a repository without the GGUF tag) can still be listed.
-        if (hits.Count == 0 && IsName(source, words)) hits.Add(new SearchHit(words, words, null));
-        var rows = hits.Select(h => new Repository(this, kind, h, FeaturedModels.All.FirstOrDefault(m => m.Is(kind, h.Repository)))).ToList();
+        // A full name that wasn't found (a repository without the GGUF tag) can still be listed: when nothing else was, or on Enter.
+        if (named && (hits.Count == 0 || (entered && !hits.Any(h => string.Equals(h.Repository, words, StringComparison.OrdinalIgnoreCase)))))
+        {
+            hits.Insert(0, new SearchHit(words, words, null));
+        }
+        var rows = hits.Select(h => new Repository(this, kind, h, exact ? null : FeaturedModels.All.FirstOrDefault(m => m.Is(kind, h.Repository)))).ToList();
         Show(rows, rows.Count == 0 ? L.T("No GGUF models found. A full repository name can still be listed.") : null);
     }
 
@@ -331,7 +345,7 @@ sealed class ModelsWindow : Window
         await Until(() => true);
         await save(Content, Path.Combine(folder, "models-ours-search.png"));
         scopes.SelectedItem = everyone;
-        await Until(() => shown.Count > 0 && shown.Any(r => r.Featured is null && !published[Source].Contains(r)));
+        await Until(() => shown.Count > 0 && shown.Any(r => r.Featured is null && published.GetValueOrDefault(Source)?.Contains(r) != true));
         await save(Content, Path.Combine(folder, "models-search.png"));
     }
 
@@ -501,17 +515,28 @@ sealed class ModelsWindow : Window
                     var items = new List<DownloadItem>();
                     foreach (var f in Files())
                     {
+                        var path = FeaturedModel.Inside(root, Path.Combine(folder, f.Name));
+                        // The projector its other builds share: here already, or coming with one of them (Kaggle gives no
+                        // hash for the downloader to know it by, so it was fetched again with each).
+                        if (ReferenceEquals(f, eyes) && (Download.IsHere([(path, f.Size)]) || App.Current.Downloads.Find(path) is not null)) continue;
                         var url = await source.FileUrlAsync(pinned, f.Name, token);
-                        items.Add(new DownloadItem(url, FeaturedModel.Inside(root, Path.Combine(folder, f.Name)), f.Size > 0 ? f.Size : null, f.Sha256, $"{pinned}/{f.Name}"));
+                        items.Add(new DownloadItem(url, path, f.Size > 0 ? f.Size : null, f.Sha256, $"{pinned}/{f.Name}"));
                     }
                     return new DownloadJob(choice.Name, items);
                 });
             }
             if (Featured is null && choices.Count == 1)
             {
-                // Nothing to choose: downloaded from the row itself.
-                open.Visibility = Visibility.Collapsed;
-                files.Visibility = Visibility.Collapsed;
+                // Nothing to choose: downloaded from the row itself. Only its projector can be left out.
+                if (eyes is null)
+                {
+                    open.Visibility = Visibility.Collapsed;
+                    files.Visibility = Visibility.Collapsed;
+                }
+                else
+                {
+                    files.Children.Add(projector);
+                }
                 RenderAbout(Ui.Size(choices[0].Size + (eyes?.Size ?? 0)));
                 Add(Actions, Of(choices[0]));
                 return;
@@ -676,9 +701,10 @@ sealed class ModelsWindow : Window
                 var next = await build(timeout.Token);
                 var wanted = next.Items.Select(i => (i.Destination, i.Size ?? 0)).ToList();
                 // As it is now, with what waits before it: the space may have gone since the row was drawn.
-                if (Free() is long free && Needed(wanted) is var need && need > free)
+                var before = App.Current.Downloads.Jobs.Sum(j => Needed(j.Items.Select(i => (i.Destination, i.Size ?? 0)).ToList()));
+                if (Free() - before is long free && Needed(wanted) is var need && need > free)
                 {
-                    failure = L.F("Not enough disk space: {0} more needed, {1} free.", Ui.Size(need), Ui.Size(free));
+                    failure = L.F("Not enough disk space: {0} more needed, {1} free.", Ui.Size(need), Ui.Size(Math.Max(0, free)));
                 }
                 else if (App.Current.Downloads.Find(wanted[0].Destination) is null)
                 {
@@ -695,7 +721,7 @@ sealed class ModelsWindow : Window
             if (failure is not null) Say(failure);
         }
 
-        static bool IsHere(IReadOnlyList<(string Path, long Size)> wanted) =>
+        internal static bool IsHere(IReadOnlyList<(string Path, long Size)> wanted) =>
             wanted.All(f => new FileInfo(f.Path) is { Exists: true } info && (f.Size <= 0 || info.Length == f.Size));
 
         /// <summary>Bytes still to come: files already here and partial files count as had.</summary>

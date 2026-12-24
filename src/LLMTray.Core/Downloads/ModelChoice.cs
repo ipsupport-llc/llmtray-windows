@@ -11,8 +11,9 @@ public sealed partial record ModelChoice(string Name, IReadOnlyList<RemoteFile> 
     /// <param name="ours">In our repositories an <c>-assistant-</c> file is Gemma's drafter, not a model of its own.</param>
     public static IReadOnlyList<ModelChoice> Of(IReadOnlyList<RemoteFile> files, bool ours = false) =>
         files.Where(f => f.IsModel && !(ours && f.Name.Contains("-assistant-", StringComparison.OrdinalIgnoreCase)))
-            .GroupBy(f => Shard().Match(f.Name) is { Success: true } m ? f.Name[..m.Index] : f.Name[..^".gguf".Length])
-            .Select(g => new ModelChoice(g.Key, g.OrderBy(f => f.Name, StringComparer.Ordinal).ToList()))
+            // m.gguf and m-00001-of-00002.gguf are two builds: not one choice of both.
+            .GroupBy(f => Shard().Match(f.Name) is { Success: true } m ? (Name: f.Name[..m.Index], Split: true) : (Name: f.Name[..^".gguf".Length], Split: false))
+            .Select(g => new ModelChoice(g.Key.Name, g.OrderBy(f => f.Name, StringComparer.Ordinal).ToList()))
             .OrderBy(c => c.Size).ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
