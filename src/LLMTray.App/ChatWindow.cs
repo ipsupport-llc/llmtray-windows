@@ -176,6 +176,7 @@ sealed partial class ChatWindow : Window
         }
         thinking.Flyout = efforts;
         App.Current.HostChanged += _ => OnHostReport();
+        App.Current.ModelMemoryChanged += RenderStatus;
         App.Current.ModelsChanged += OnModelsReport;
         // A list left alone while it was open follows once it closes, and with it all that reads its selection.
         model.DropDownClosed += (_, _) => { if (modelsWaiting) OnHostReport(); };
@@ -1484,7 +1485,8 @@ sealed partial class ChatWindow : Window
         var problem = host.Status == HostStatus.Failed ? host.Message : app.ProxyError;
         var running = host.Status is HostStatus.Running or HostStatus.Loading ? host.Model : null;
         var line = new List<string>();
-        if (running is not null) line.Add(Ui.Size(running.SizeBytes));
+        // What it takes, once that's known; the file's size until then.
+        if (running is not null) line.Add(app.ModelMemoryText(host) ?? Ui.Size(running.SizeBytes));
         // Somewhere else than chosen (adr/0028): where, and why.
         if (host.Note is { } note && running is not null) line.Add(note);
         else if (Status.Device(host) is { } device) line.Add(device);

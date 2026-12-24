@@ -1,3 +1,4 @@
+using LLMTray.App.Interop;
 using LLMTray.Core;
 using LLMTray.Core.Downloads;
 using LLMTray.Core.Runtime;
@@ -393,7 +394,7 @@ sealed class SetupWindow : Window
     void YourPc()
     {
         heading.Text = L.T("Your PC");
-        var memory = TotalMemory();
+        var memory = ProcessMemory.Installed();
         var free = FreeSpace(App.Current.ModelsFolder);
         body.Children.Add(Ui.Card(
             Ui.Row(L.T("Processor"), null, Ui.Value(ProcessorName() ?? "—")),
@@ -777,31 +778,7 @@ sealed class SetupWindow : Window
     }
 
     /// <summary>What a model may use: the larger of the PC's memory and its GPU's own.</summary>
-    long MemoryForModels() => Math.Max(TotalMemory(), gpuMemory);
-
-    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
-    struct MemoryStatus
-    {
-        public uint Length;
-        public uint Load;
-        public ulong TotalPhys;
-        public ulong AvailPhys;
-        public ulong TotalPageFile;
-        public ulong AvailPageFile;
-        public ulong TotalVirtual;
-        public ulong AvailVirtual;
-        public ulong AvailExtendedVirtual;
-    }
-
-    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
-    static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);
-
-    /// <summary>The PC's physical memory (not the .NET heap's limit).</summary>
-    static long TotalMemory()
-    {
-        var status = new MemoryStatus { Length = (uint)System.Runtime.InteropServices.Marshal.SizeOf<MemoryStatus>() };
-        return GlobalMemoryStatusEx(ref status) ? (long)status.TotalPhys : GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
-    }
+    long MemoryForModels() => Math.Max(ProcessMemory.Installed(), gpuMemory);
 
     static long? FreeSpace(string folder)
     {

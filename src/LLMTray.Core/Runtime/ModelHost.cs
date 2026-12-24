@@ -167,6 +167,12 @@ public sealed class ModelHost : IAsyncDisposable
         get { lock (sync) return running?.Options; }
     }
 
+    /// <summary>The running server's process, or null: for what it takes of the memory.</summary>
+    public int? ServerProcessId
+    {
+        get { lock (sync) return running?.Process.Id; }
+    }
+
     /// <summary>The drafter the running model's options named and runs without: it didn't load with it (adr/0029).</summary>
     public string? DraftLeftOut
     {

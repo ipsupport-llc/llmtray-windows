@@ -73,6 +73,10 @@ public sealed partial class MainWindow : Window
             // Drawn again only when what these pages show of it changed, not for every report.
             if (page is "models" or "server" && HostKey(s) != renderedHostKey) RenderPageSoon();
         };
+        App.Current.ModelMemoryChanged += () =>
+        {
+            if (page == "server" && memoryInUse is { } shown) shown.Text = App.Current.ModelMemoryText(App.Current.Host.State) ?? "—";
+        };
         App.Current.McpChanged += () => { if (page == "tools" && ToolsKey() != renderedToolsKey) RenderPageSoon(); };
         App.Current.FoldersChanged += () => { if (page == "tools" && ToolsKey() != renderedToolsKey) RenderPageSoon(); };
         App.Current.MemoryChanged += () =>
@@ -182,6 +186,8 @@ public sealed partial class MainWindow : Window
         return focused is ComboBoxItem;
     }
 
+    /// <summary>The Server tab's "Memory in use".</summary>
+    TextBlock? memoryInUse;
     string? renderedHostKey, renderedToolsKey, renderedUpdatesKey;
     /// <summary>The download and the embedder as the Memory and Tools pages last looked at them.</summary>
     string? downloadSeen;
@@ -337,11 +343,14 @@ public sealed partial class MainWindow : Window
         foreach (var part in ApiKeyPart()) yield return part;
 
         yield return Ui.Section(L.T("Model"));
+        // Its text changes in place (every few seconds): the page isn't made again for it.
+        memoryInUse = Ui.Value(app.ModelMemoryText(state) ?? "—");
         yield return Ui.Card(
             Ui.Row(L.T("Launch settings"), L.T("Context size, KV cache and concurrent requests are part of each model's profile."),
                 Ui.Button(L.T("Profiles"), () => ShowPage("profiles"))),
             Ui.Row(L.T("Runs on"), state.Note ?? L.T("Chosen in Settings › Models › Graphics card."),
-                Ui.Value(Status.Device(state) ?? "—")));
+                Ui.Value(Status.Device(state) ?? "—")),
+            Ui.Row(L.T("Memory in use"), L.T("What the running model takes: its weights, the context and working memory."), memoryInUse));
 
         foreach (var part in StatisticsPart()) yield return part;
 
