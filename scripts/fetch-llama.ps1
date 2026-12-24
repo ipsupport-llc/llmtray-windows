@@ -14,13 +14,32 @@ New-Item -ItemType Directory -Force $target | Out-Null
 $cache = Join-Path ([IO.Path]::GetTempPath()) 'llmtray-llama'
 New-Item -ItemType Directory -Force $cache | Out-Null
 
+# A server that's busy or a dropped connection isn't the end of a build: four tries, 5, 15 and 45 seconds
+# apart. A file that isn't there (404) fails at once. What arrives is checked by its SHA-256 as before.
+function Save-Url([string]$Url, [string]$Path) {
+    $waits = 5, 15, 45
+    for ($try = 0; ; $try++) {
+        try {
+            Invoke-WebRequest $Url -OutFile $Path
+            return
+        }
+        catch {
+            $status = [int]$_.Exception.Response.StatusCode
+            if ($try -ge $waits.Count -or $status -eq 404) { throw }
+            $why = if ($status) { "HTTP $status" } else { $_.Exception.Message }
+            Write-Host "$Url`: $why; trying again in $($waits[$try]) s"
+            Start-Sleep -Seconds $waits[$try]
+        }
+    }
+}
+
 foreach ($backend in $pins.assets.$Rid.PSObject.Properties) {
     $asset = $backend.Value
     $zip = Join-Path $cache $asset.file
     if (-not (Test-Path $zip) -or (Get-FileHash $zip -Algorithm SHA256).Hash -ne $asset.sha256) {
         $url = $pins.url.Replace('{build}', $pins.build).Replace('{file}', $asset.file)
         Write-Host "Downloading $url"
-        Invoke-WebRequest $url -OutFile $zip
+        Save-Url $url $zip
     }
     $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
     if ($hash -ne $asset.sha256) { throw "$($asset.file): SHA-256 $hash, expected $($asset.sha256)" }
@@ -75,7 +94,7 @@ New-Item -ItemType Directory -Force $licenses | Out-Null
 foreach ($file in $pins.licenses.files) {
     $url = $pins.licenses.source.Replace('{build}', $pins.build).Replace('{path}', $file.path)
     $dest = Join-Path $licenses $file.as
-    Invoke-WebRequest $url -OutFile $dest
+    Save-Url $url $dest
     $hash = (Get-FileHash $dest -Algorithm SHA256).Hash
     if ($hash -ne $file.sha256) { throw "$($file.path): SHA-256 $hash, expected $($file.sha256)" }
 }
