@@ -87,7 +87,11 @@ sealed class ModelsWindow : Window
         Content = root;
         Ui.Place(this, "models", () => Ui.Center(this, 820, 720, 560, 420));
 
-        scopes.SelectionChanged += (_, _) => Ask();
+        scopes.SelectionChanged += (_, _) =>
+        {
+            Show([], null);
+            Ask();
+        };
         sources.DropDownOpened += (_, _) => userPickedSource = true;
         sources.KeyDown += (_, _) => userPickedSource = true;
         sources.SelectionChanged += (_, _) =>
@@ -516,9 +520,9 @@ sealed class ModelsWindow : Window
                     foreach (var f in Files())
                     {
                         var path = FeaturedModel.Inside(root, Path.Combine(folder, f.Name));
-                        // The projector its other builds share: here already, or coming with one of them (Kaggle gives no
-                        // hash for the downloader to know it by, so it was fetched again with each).
-                        if (ReferenceEquals(f, eyes) && (Download.IsHere([(path, f.Size)]) || App.Current.Downloads.Find(path) is not null)) continue;
+                        // Kaggle gives no hash for the downloader to know a file by, so it would fetch again what is here:
+                        // the weights when only the projector failed, or the projector its other builds share (or bring now).
+                        if (f.Sha256 is null && (Download.IsHere([(path, f.Size)]) || (ReferenceEquals(f, eyes) && App.Current.Downloads.Find(path) is not null))) continue;
                         var url = await source.FileUrlAsync(pinned, f.Name, token);
                         items.Add(new DownloadItem(url, path, f.Size > 0 ? f.Size : null, f.Sha256, $"{pinned}/{f.Name}"));
                     }
@@ -701,12 +705,15 @@ sealed class ModelsWindow : Window
                 var next = await build(timeout.Token);
                 var wanted = next.Items.Select(i => (i.Destination, i.Size ?? 0)).ToList();
                 // As it is now, with what waits before it: the space may have gone since the row was drawn.
-                var before = App.Current.Downloads.Jobs.Sum(j => Needed(j.Items.Select(i => (i.Destination, i.Size ?? 0)).ToList()));
+                // Only what goes to the same drive: the models folder may have been moved since those were queued.
+                var drive = Path.GetPathRoot(Path.GetFullPath(App.Current.ModelsFolder));
+                var before = App.Current.Downloads.Jobs.Sum(j => Needed(j.Items.Where(i => string.Equals(Path.GetPathRoot(i.Destination), drive, StringComparison.OrdinalIgnoreCase))
+                    .Select(i => (i.Destination, i.Size ?? 0)).ToList()));
                 if (Free() - before is long free && Needed(wanted) is var need && need > free)
                 {
                     failure = L.F("Not enough disk space: {0} more needed, {1} free.", Ui.Size(need), Ui.Size(Math.Max(0, free)));
                 }
-                else if (App.Current.Downloads.Find(wanted[0].Destination) is null)
+                else if (wanted.Count > 0 && App.Current.Downloads.Find(wanted[0].Destination) is null)
                 {
                     App.Current.Downloads.Enqueue(next);
                 }
