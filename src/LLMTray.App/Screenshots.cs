@@ -175,6 +175,24 @@ static class Screenshots
                 if (app.Chat is { } header) File.AppendAllLines(Path.Combine(folder, "steady.txt"), [header.SteadyCheck()]);
                 return Task.CompletedTask;
             });
+            // The server log while a request runs: its window, and that only the row that changed changes.
+            await ExtraAsync(folder, async () =>
+            {
+                var steady = new LogWindow();
+                try
+                {
+                    steady.Activate();
+                    await Task.Delay(1500);
+                    var said = steady.SteadyCheck();
+                    File.AppendAllLines(Path.Combine(folder, "steady.txt"), [said]);
+                    await Task.Delay(700);
+                    await SaveElementAsync(steady.Content, Path.Combine(folder, "server-log.png"));
+                }
+                finally
+                {
+                    steady.CloseAfterCheck();
+                }
+            });
             // For the Microsoft Store listing (adr/0025): the windows filling a large screen. About comes last: CI waits for it.
             await StoreAsync(app, Path.Combine(folder, "store"));
             app.ShowAbout();

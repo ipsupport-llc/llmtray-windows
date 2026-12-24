@@ -66,4 +66,51 @@ public class LlamaLogTests
         var entries = LlamaLog.Parse(Sample.Take(6));
         Assert.Equal("Request 0, in progress", entries.Single(e => e.Kind == LogKind.Request).Head.Message);
     }
+
+    /// <summary>Applies the steps to a copy, as the window does to its rows; gives back which rows were made.</summary>
+    static List<string> Made(List<string> shown, params string[] wanted)
+    {
+        var copy = shown.ToList();
+        var made = new List<string>();
+        LogRows.Reconcile(shown, wanted, copy.RemoveAt, at =>
+        {
+            copy.Insert(at, wanted[at]);
+            made.Add(wanted[at]);
+        });
+        Assert.Equal(wanted, shown);
+        Assert.Equal(wanted, copy);
+        return made;
+    }
+
+    [Fact]
+    public void ARunningRequestStaysTheSameRowAndSoDoTheLinesAfterIt()
+    {
+        string[] log =
+        [
+            "0.01.000.000 I srv  start: ready",
+            "0.02.000.000 I slot launch: id  0 | task 7 | processing task",
+            "0.02.100.000 I srv  update: working",
+        ];
+        var before = LlamaLog.Parse(log);
+        var after = LlamaLog.Parse([.. log, "0.05.000.000 I slot timing: id  0 | task 7 | n_decoded = 100", "0.05.100.000 I srv  update: still working"]);
+        Assert.NotEqual(before[1].Lines.Count, after[1].Lines.Count);
+        var shown = before.Select(LogRows.Id).ToList();
+        var wanted = after.Select(LogRows.Id).ToArray();
+        Assert.Equal([wanted[3]], Made(shown, wanted));
+    }
+
+    [Fact]
+    public void OnlyRowsThatDifferAreMade()
+    {
+        // The log's tail moved on.
+        Assert.Equal(["d"], Made(["a", "b", "c"], "b", "c", "d"));
+        // A filter lets one in between, and another out.
+        Assert.Equal(["x"], Made(["a", "b", "c"], "a", "x", "c"));
+        Assert.Empty(Made(["a", "b", "c"], "a", "c"));
+        // Alike entries.
+        Assert.Empty(Made(["a", "b", "a", "a", "c"], "a", "a", "c"));
+        Assert.Equal(["a"], Made(["a", "a"], "a", "a", "a"));
+        Assert.Empty(Made(["a", "b"]));
+        Assert.Equal(["a", "b"], Made([], "a", "b"));
+    }
 }
