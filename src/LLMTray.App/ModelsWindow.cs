@@ -1,4 +1,5 @@
 using LLMTray.Core.Downloads;
+using LLMTray.Core.Models;
 using LLMTray.Core.Setup;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -38,6 +39,8 @@ sealed class ModelsWindow : Window
     /// <summary>Bumped by every change of what's asked for: an answer that comes late is dropped.</summary>
     int asked;
     bool userPickedSource;
+    /// <summary>This PC's memory, once its cards are known: models are marked by it. Null: no marks yet.</summary>
+    PcMemory? pc;
 
     public ModelsWindow()
     {
@@ -132,6 +135,36 @@ sealed class ModelsWindow : Window
         RenderFacts();
         Ask();
         _ = CheckReachAsync();
+        _ = LookAtPcAsync();
+    }
+
+    /// <summary>Marks every model by this PC's memory, and puts the recommended one first.</summary>
+    async Task LookAtPcAsync()
+    {
+        try
+        {
+            var found = await App.Current.PcMemoryAsync();
+            if (IsClosed) return;
+            pc = found;
+            foreach (var row in published.Values.SelectMany(r => r).Concat(shown).Distinct()) row.RenderFit();
+            // In "All models" nothing is ordered by it.
+            if (scopes.SelectedItem == ours) Ask();
+        }
+        catch (Exception)
+        {
+            // Unknown: the models stay unmarked.
+        }
+    }
+
+    /// <summary>The setup wizard's pick for this PC, on this source; null while its memory isn't known.</summary>
+    FeaturedModel? Recommended(DownloadSource kind) => pc is not { } known ? null
+        : SetupWizard.Picks(FeaturedModels.All, Math.Max(known.System, known.LargestCard), kind).FirstOrDefault(p => p.Fit == SetupWizard.Fit.Recommended)?.Model;
+
+    /// <summary>The recommended one first; the rest as they were.</summary>
+    List<Repository> RecommendedFirst(List<Repository> rows, DownloadSource kind)
+    {
+        var pick = Recommended(kind);
+        return pick is null ? rows : [.. rows.OrderBy(r => r.Featured == pick ? 0 : 1)];
     }
 
     DownloadSource Source => sources.SelectedIndex == 1 ? DownloadSource.Kaggle : DownloadSource.HuggingFace;
@@ -235,7 +268,7 @@ sealed class ModelsWindow : Window
             // The ones the app knows at once (or all there is, when the account can't be asked), then the account's own list.
             var known = FeaturedModels.All.Where(m => m.IsOn(kind)).ToList();
             rows = known.Select(m => new Repository(this, kind, null, m)).ToList();
-            Show(Matching(rows, words), null);
+            Show(Matching(RecommendedFirst(rows, kind), words), null);
             busy.Visibility = Visibility.Visible;
             try
             {
@@ -254,7 +287,7 @@ sealed class ModelsWindow : Window
             // Typed or switched meanwhile: that one shows them.
             if (mine != asked || IsClosed) return;
         }
-        var match = Matching(rows, words);
+        var match = Matching(RecommendedFirst(rows, kind), words);
         Show(match, match.Count == 0 ? problem ?? L.T("Nothing matches.") : null, offerEveryone: match.Count == 0 && words.Length > 0);
         if (problem is not null && match.Count > 0)
         {
@@ -362,6 +395,10 @@ sealed class ModelsWindow : Window
         readonly bool isOurs;
         readonly Grid head = new() { ColumnSpacing = 12 };
         readonly TextBlock about = Ui.Caption("");
+        readonly StackPanel marks = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
+        readonly List<(FitMark Mark, long Size)> choiceMarks = [];
+        /// <summary>The size its row is marked by: the model's, or its smallest build's.</summary>
+        long size;
         readonly StackPanel files = new() { Spacing = 6, Margin = new Thickness(12, 8, 0, 4), Visibility = Visibility.Collapsed };
         readonly CheckBox projector = new() { Content = L.T("Also download the vision projector (mmproj)"), IsChecked = true };
         readonly Button open = new();
@@ -384,6 +421,7 @@ sealed class ModelsWindow : Window
             var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             line.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
             if (isOurs) line.Children.Add(Ours());
+            line.Children.Add(marks);
             var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
             text.Children.Add(line);
             text.Children.Add(about);
@@ -391,6 +429,7 @@ sealed class ModelsWindow : Window
             if (featured is not null)
             {
                 said.Add(Ui.Size(featured.TotalSize));
+                size = featured.TotalSize;
                 said.Add(L.F("{0} License: {1}.", L.T(featured.Note), featured.License));
             }
             if (hit?.Downloads is long n) said.Add(L.F("{0} downloads", n.ToString("N0", System.Globalization.CultureInfo.CurrentCulture)));
@@ -418,6 +457,7 @@ sealed class ModelsWindow : Window
             Item = new ListViewItem { Content = all, HorizontalContentAlignment = HorizontalAlignment.Stretch };
             AutomationProperties.SetName(Item, title);
             RenderAbout();
+            RenderFit();
         }
 
         StackPanel Actions { get; }
@@ -446,6 +486,21 @@ sealed class ModelsWindow : Window
             if (Runs) return;
             Actions.Visibility = Visibility.Collapsed;
             files.Visibility = Visibility.Collapsed;
+        }
+
+        /// <summary>How it fits this PC, and whether it's the one for it: once the PC's memory and the model's size are known.</summary>
+        public void RenderFit()
+        {
+            marks.Children.Clear();
+            if (window.pc is not { } pc || !Runs) return;
+            if (Featured is not null && Featured == window.Recommended(kind)) marks.Children.Add(Ui.Caption(L.T("Recommended for this PC"), Ui.Accent));
+            if (size > 0)
+            {
+                var mark = new FitMark();
+                mark.Show(ModelFit.Of(size, pc, Featured?.MinMemoryGB ?? 0));
+                marks.Children.Add(mark.Element);
+            }
+            foreach (var (mark, bytes) in choiceMarks) mark.Show(ModelFit.Of(bytes, pc, bytes == Featured?.File.Size ? Featured.MinMemoryGB : 0));
         }
 
         public void Update(DownloadState state, bool disk)
@@ -484,9 +539,14 @@ sealed class ModelsWindow : Window
                 if (architecture is null && choices.Count > 0) architecture = await source.ArchitectureAsync(pinned, choices[0].Parts[0].Name, window.closed.Token);
                 if (window.IsClosed) return;
                 files.Children.Clear();
+                choiceMarks.Clear();
                 RenderAbout();
-                if (!Runs) return;
-                Render(source, pinned, remote, choices);
+                if (Runs)
+                {
+                    Render(source, pinned, remote, choices);
+                    if (Featured is null && choices.Count > 0) size = choices.Min(c => c.Size);
+                }
+                RenderFit();
             }
             catch (OperationCanceledException) when (window.IsClosed)
             {
@@ -554,7 +614,9 @@ sealed class ModelsWindow : Window
                 var parts = choice.Parts.Count > 1 ? "  ·  " + L.F("Parts: {0}", choice.Parts.Count) : "";
                 var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
                 text.Children.Add(new TextBlock { Text = choice.Name, TextWrapping = TextWrapping.Wrap });
-                text.Children.Add(Ui.Caption(Ui.Size(choice.Size) + parts));
+                var fit = new FitMark();
+                choiceMarks.Add((fit, choice.Size));
+                text.Children.Add(Ui.Horizontal(Ui.Caption(Ui.Size(choice.Size) + parts), fit.Element));
                 row.Children.Add(text);
                 var cell = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
                 Grid.SetColumn(cell, 1);
@@ -577,6 +639,37 @@ sealed class ModelsWindow : Window
             ToolTipService.SetToolTip(mark, text);
             AutomationProperties.SetName(mark, text);
             return mark;
+        }
+    }
+
+    /// <summary>A dot and a word: how a model fits this PC (Mac: the coloured dot). Empty until it's known.</summary>
+    sealed class FitMark
+    {
+        readonly Microsoft.UI.Xaml.Shapes.Ellipse dot = new() { Width = 7, Height = 7, VerticalAlignment = VerticalAlignment.Center };
+        readonly TextBlock word = Ui.Caption("");
+
+        public FitMark()
+        {
+            word.TextWrapping = TextWrapping.NoWrap;
+            Element.Children.Add(dot);
+            Element.Children.Add(word);
+        }
+
+        public StackPanel Element { get; } = new() { Orientation = Orientation.Horizontal, Spacing = 5, Visibility = Visibility.Collapsed };
+
+        public void Show(ModelFitLevel level)
+        {
+            var (text, help, color) = level switch
+            {
+                ModelFitLevel.Fits => (L.T("Fits"), L.T("Fits this PC comfortably."), Ui.Green),
+                ModelFitLevel.Tight => (L.T("Tight"), L.T("Fits, but close other apps: it may leave little room for a long context."), Ui.Orange),
+                _ => (L.T("Too big"), L.T("Bigger than this PC's memory holds: it may not load, or answer very slowly."), Ui.Red),
+            };
+            dot.Fill = color;
+            word.Text = text;
+            word.Foreground = color;
+            ToolTipService.SetToolTip(Element, help);
+            Element.Visibility = Visibility.Visible;
         }
     }
 

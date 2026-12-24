@@ -843,8 +843,78 @@ public partial class App : Application
         Library.Rescan();
     }
 
+    /// <summary>What the running model takes now; null while none runs, or before it was looked at.</summary>
+    internal MemoryInUse? ModelMemory { get; private set; }
+
+    /// <summary>On the UI thread, when the figures changed as they're shown.</summary>
+    internal event Action? ModelMemoryChanged;
+
+    Microsoft.UI.Dispatching.DispatcherQueueTimer? memoryTimer;
+    bool readingMemory;
+
+    /// <summary>The PC's memory and its cards' (asked once per run): what models are marked by.</summary>
+    internal async Task<PcMemory> PcMemoryAsync() =>
+        PcMemory.Of(Interop.ProcessMemory.Installed(), await Host.DevicesAsync(), Settings.RunOn);
+
+    /// <summary>"RAM 3.1 GB · GPU 5.2 GB", or null when it isn't known.</summary>
+    internal string? ModelMemoryText(HostState state)
+    {
+        if (state.Status != HostStatus.Running || ModelMemory is not { } used) return null;
+        var ram = L.F("RAM {0}", Ui.Size(used.Ram));
+        return state.Backend != "cpu" && used.Graphics(state.Device) is > 0 and var graphics ? ram + " · " + L.F("GPU {0}", Ui.Size(graphics)) : ram;
+    }
+
+    /// <summary>Every three seconds while a model runs, and only when a window that shows it is open.</summary>
+    void FollowModelMemory(HostState state)
+    {
+        if (state.Status != HostStatus.Running)
+        {
+            memoryTimer?.Stop();
+            if (ModelMemory is null) return;
+            ModelMemory = null;
+            ModelMemoryChanged?.Invoke();
+            return;
+        }
+        if (memoryTimer is null)
+        {
+            memoryTimer = dispatcher!.CreateTimer();
+            memoryTimer.Interval = TimeSpan.FromSeconds(3);
+            memoryTimer.Tick += (_, _) => _ = ReadModelMemoryAsync();
+        }
+        if (memoryTimer.IsRunning) return;
+        memoryTimer.Start();
+        _ = ReadModelMemoryAsync();
+    }
+
+    async Task ReadModelMemoryAsync()
+    {
+        if (readingMemory || Quitting) return;
+        if (chatWindow?.AppWindow.IsVisible != true && window?.AppWindow.IsVisible != true) return;
+        if (Host.ServerProcessId is not { } id) return;
+        readingMemory = true;
+        try
+        {
+            var used = await Task.Run(() => Interop.ProcessMemory.Of(id));
+            // Another model's server, or none, by now.
+            if (Quitting || Host.ServerProcessId != id) return;
+            var before = ModelMemoryText(Host.State);
+            ModelMemory = used;
+            if (ModelMemoryText(Host.State) != before) ModelMemoryChanged?.Invoke();
+        }
+        catch (Exception e)
+        {
+            // A figure that couldn't be read isn't worth the app.
+            LogError(e);
+        }
+        finally
+        {
+            readingMemory = false;
+        }
+    }
+
     void OnHostChanged(HostState state)
     {
+        FollowModelMemory(state);
         if (state.Status is HostStatus.Loading or HostStatus.Running && state.Model is { } loading) FetchDraft(loading);
         // It was begun, so it passed: its settings or its file changed. (One refused at a restart runs on.)
         if (state.Status == HostStatus.Loading && Refused is { } refused && state.Model?.FullPath == refused.Model.FullPath) SetRefused(null);
@@ -1049,6 +1119,7 @@ public partial class App : Application
         if (window is { } settings && settings.AppWindow.IsVisible) Ui.RememberPlace(settings, "settings");
         if (models is { } getting) Ui.RememberPlace(getting, "models");
         Quitting = true;
+        memoryTimer?.Stop();
         try
         {
             tray?.Dispose();
