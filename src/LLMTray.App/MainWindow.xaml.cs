@@ -249,7 +249,7 @@ public sealed partial class MainWindow : Window
             Ui.ButtonRow(
                 // Drawn again here: a rescan that finds the same models raises nothing, and the free space may have changed.
                 [useLmStudio, Ui.Button(L.T("Rescan"), () => { app.Library.Rescan(); RenderPageSoon(); })],
-                [Ui.Button(L.T("Get models…"), () => _ = GetModelsAsync(), accent: true)]));
+                [Ui.Button(L.T("Get models…"), () => App.Current.ShowModels(), accent: true)]));
         foreach (var part in DevicesPart()) yield return part;
 
         yield return Ui.Section(L.T("Models"));
@@ -568,24 +568,8 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>What last went wrong on the Models tab (a dialog that couldn't open, a model not deleted).</summary>
+    /// <summary>What last went wrong on the Models tab (a model not deleted).</summary>
     string? modelsError;
-
-    /// <summary>Opens the download window from the Models tab.</summary>
-    public async Task GetModelsAsync()
-    {
-        try
-        {
-            var dialog = new DownloadDialog { XamlRoot = Content.XamlRoot };
-            await dialog.ShowAsync();
-        }
-        catch (Exception ex)
-        {
-            // Another dialog already open, or the window closing.
-            modelsError = ex.Message;
-            RenderPage();
-        }
-    }
 
     async Task DeleteAsync(ModelEntry model)
     {

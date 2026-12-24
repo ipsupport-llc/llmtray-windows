@@ -110,23 +110,17 @@ static class Screenshots
                     withKey.ShowPage("general");
                 }
             }
-            // Get models: a search in Another repository, live against the source the app is set to.
+            // Get models (adr/0031): our models, one's files, a search; live against the source the app is set to.
             await ExtraAsync(folder, async () =>
             {
-                if (app.Chat is not { } over) return;
-                app.ShowChat();
-                await Task.Delay(800);
-                var dialog = new DownloadDialog { XamlRoot = over.Content.XamlRoot };
-                var shown = dialog.ShowAsync();
+                if (app.ShowModels() is not { } models) return;
                 try
                 {
-                    await Task.Delay(1000);
-                    await dialog.SearchScreenshotAsync("roman220220", Path.Combine(folder, "download-search.png"), SaveElementAsync);
+                    await models.ScreenshotsAsync(folder, SaveElementAsync);
                 }
                 finally
                 {
-                    dialog.Hide();
-                    await shown;
+                    models.Close();
                 }
             });
             // The question about a model that wasn't loaded (adr/0030), with made-up findings.

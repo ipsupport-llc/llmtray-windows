@@ -56,6 +56,14 @@ public sealed record FeaturedModel(
         _ => false,
     };
 
+    /// <summary>Whether a repository found on a source is this model's, whatever version either names.</summary>
+    public bool Is(DownloadSource source, string repository) => source switch
+    {
+        DownloadSource.HuggingFace => string.Equals(HuggingFace?.Repo, repository.Split('@')[0], StringComparison.OrdinalIgnoreCase),
+        DownloadSource.Kaggle => Kaggle is { } k && string.Equals(string.Join('/', k.Handle.Split('/').Take(4)), string.Join('/', repository.Split('/').Take(4)), StringComparison.OrdinalIgnoreCase),
+        _ => false,
+    };
+
     /// <summary>
     /// The download: the model file and its projector from <paramref name="source"/>,
     /// into <c>&lt;root&gt;\&lt;folder&gt;</c>, size and SHA-256 checked.

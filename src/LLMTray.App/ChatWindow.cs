@@ -697,7 +697,7 @@ sealed partial class ChatWindow : Window
         first.Children.Add(settings);
 
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(model, L.T("Model"));
-        var getModels = Ui.IconButton("\uE896", L.T("Get models…"), () => _ = GetModelsAsync());
+        var getModels = Ui.IconButton("\uE896", L.T("Get models…"), () => App.Current.ShowModels());
         startStop.Style = Ui.Resource<Style>("SubtleButtonStyle", null!);
         startStop.Click += (_, _) => StartOrStop();
         facts.Foreground = Ui.Secondary;
@@ -1561,22 +1561,6 @@ sealed partial class ChatWindow : Window
 
     [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
     static extern int GetClassNameW(IntPtr hwnd, System.Text.StringBuilder name, int capacity);
-
-    /// <summary>Get models (Mac: the header's download button): the download window over the chat.</summary>
-    public async Task GetModelsAsync()
-    {
-        try
-        {
-            AppWindow.Show();
-            Activate();
-            var dialog = new DownloadDialog { XamlRoot = Content.XamlRoot };
-            await dialog.ShowAsync();
-        }
-        catch (Exception e) when (e is InvalidOperationException or System.Runtime.InteropServices.COMException)
-        {
-            // Another dialog is open: the user finishes that one first.
-        }
-    }
 
     string? renderedModels;
     /// <summary>The list changed while it was open: it's made again when it closes.</summary>

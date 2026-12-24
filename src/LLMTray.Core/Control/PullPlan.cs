@@ -15,7 +15,7 @@ public static class PullPlan
     /// <summary>The files, or why none: a split model is left to the window, where its parts are picked together.</summary>
     public static (IReadOnlyList<RemoteFile>? Files, string? Problem) Choose(IReadOnlyList<RemoteFile> files, string? wanted = null)
     {
-        var models = files.Where(f => f.IsGguf && !f.IsProjector).ToList();
+        var models = files.Where(f => f.IsModel).ToList();
         if (models.Count == 0) return (null, "the repository has no GGUF model");
         var whole = models.Where(f => !System.Text.RegularExpressions.Regex.IsMatch(f.Name, @"-\d{5}-of-\d{5}\.gguf$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)).ToList();
         RemoteFile? pick;
