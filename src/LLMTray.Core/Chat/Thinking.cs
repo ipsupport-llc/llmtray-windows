@@ -20,6 +20,8 @@ public enum ThinkingStyle
     /// which llama-server sets to true unless the request says otherwise.
     /// </summary>
     OffLevels,
+    /// <summary>Its own effort levels with neither off nor medium (Mistral 5 Nano: low, high, max); the template rejects any other.</summary>
+    LowHighLevels,
 }
 
 /// <summary>
@@ -50,7 +52,10 @@ public static class Thinking
         if (string.IsNullOrEmpty(chatTemplate)) return ThinkingStyle.None;
         if (chatTemplate.Contains("reasoning_effort", StringComparison.Ordinal))
         {
-            return Quoted(chatTemplate, "off") && !Quoted(chatTemplate, "medium") ? ThinkingStyle.OffLevels : ThinkingStyle.Levels;
+            if (Quoted(chatTemplate, "medium")) return ThinkingStyle.Levels;
+            if (Quoted(chatTemplate, "off")) return ThinkingStyle.OffLevels;
+            // It names its levels, and medium isn't one; a template that only passes the level on takes any.
+            return Quoted(chatTemplate, "low") && Quoted(chatTemplate, "high") ? ThinkingStyle.LowHighLevels : ThinkingStyle.Levels;
         }
         if (chatTemplate.Contains("enable_thinking", StringComparison.Ordinal)) return ThinkingStyle.Budget;
         foreach (var marker in new[] { "<think>", "<|channel>", "<|think" })
@@ -63,19 +68,22 @@ public static class Thinking
     static bool Quoted(string template, string word) =>
         template.Contains($"'{word}'", StringComparison.Ordinal) || template.Contains($"\"{word}\"", StringComparison.Ordinal);
 
-    /// <summary>The efforts the picker offers: Qwen 4 has no medium.</summary>
-    public static IReadOnlyList<ThinkingEffort> Offered(ThinkingStyle style) => style == ThinkingStyle.OffLevels
-        ? [ThinkingEffort.Off, ThinkingEffort.Low, ThinkingEffort.High]
-        : Enum.GetValues<ThinkingEffort>();
+    /// <summary>The efforts the picker offers: Qwen 4 has no medium, Mistral 5 no off either.</summary>
+    public static IReadOnlyList<ThinkingEffort> Offered(ThinkingStyle style) => style switch
+    {
+        ThinkingStyle.OffLevels => [ThinkingEffort.Off, ThinkingEffort.Low, ThinkingEffort.High],
+        ThinkingStyle.LowHighLevels => [ThinkingEffort.Low, ThinkingEffort.High],
+        _ => Enum.GetValues<ThinkingEffort>(),
+    };
 
-    /// <summary>The effort that's sent, as the picker shows it: Medium is Low where there's no medium.</summary>
+    /// <summary>The effort that's sent, as the picker shows it: a level the model doesn't have is Low.</summary>
     public static ThinkingEffort Effective(ThinkingStyle style, ThinkingEffort effort) =>
-        style == ThinkingStyle.OffLevels && effort == ThinkingEffort.Medium ? ThinkingEffort.Low : effort;
+        Offered(style).Contains(effort) ? effort : ThinkingEffort.Low;
 
     /// <summary>The fields for the app's own one-shot requests (titles): as little thinking as the template allows.</summary>
     public static System.Text.Json.Nodes.JsonObject OneShotKwargs(ThinkingStyle style) => style switch
     {
-        ThinkingStyle.Levels => new() { ["enable_thinking"] = false, ["reasoning_effort"] = "low" },
+        ThinkingStyle.Levels or ThinkingStyle.LowHighLevels => new() { ["enable_thinking"] = false, ["reasoning_effort"] = "low" },
         // Both said: a level from the server's own default beside enable_thinking false is an error.
         ThinkingStyle.OffLevels => new() { ["enable_thinking"] = false, ["reasoning_effort"] = "off" },
         _ => new() { ["enable_thinking"] = false },
@@ -114,6 +122,9 @@ public static class Thinking
                 {
                     ["reasoning_effort"] = effort switch { ThinkingEffort.Medium => "medium", ThinkingEffort.High => "high", _ => "low" },
                 };
+                break;
+            case (ThinkingStyle.LowHighLevels, _):
+                o["chat_template_kwargs"] = new System.Text.Json.Nodes.JsonObject { ["reasoning_effort"] = effort == ThinkingEffort.High ? "high" : "low" };
                 break;
             case (ThinkingStyle.OffLevels, _):
                 // No medium among them: Medium is low. enable_thinking is said too: llama-server

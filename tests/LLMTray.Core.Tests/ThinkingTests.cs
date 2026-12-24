@@ -15,6 +15,15 @@ public sealed class ThinkingTests
         Assert.Equal(ThinkingStyle.Levels, Thinking.Style("Reasoning: {{ reasoning_effort }}"));
         Assert.Equal(ThinkingStyle.OffLevels, Thinking.Style("{%- if reasoning_effort not in ('xhigh', 'high', 'low', 'off') -%}"));
         // An off beside a medium isn't Qwen 4's set: the levels as before.
+        // Mistral 5 Nano rejects medium and has no off.
+        Assert.Equal(ThinkingStyle.LowHighLevels, Thinking.Style("{%- set effort = reasoning_effort | default('high', true) -%}{%- if effort not in ['low', 'high', 'max'] -%}"));
+        foreach (var (effort, sent) in new[] { (ThinkingEffort.Off, "low"), (ThinkingEffort.Low, "low"), (ThinkingEffort.Medium, "low"), (ThinkingEffort.High, "high") })
+        {
+            Assert.Equal(sent, Thinking.Fields(ThinkingStyle.LowHighLevels, effort)["chat_template_kwargs"]!["reasoning_effort"]!.GetValue<string>());
+        }
+        Assert.Equal([ThinkingEffort.Low, ThinkingEffort.High], Thinking.Offered(ThinkingStyle.LowHighLevels));
+        Assert.Equal(ThinkingEffort.Low, Thinking.Effective(ThinkingStyle.LowHighLevels, ThinkingEffort.Off));
+        Assert.Equal("low", Thinking.OneShotKwargs(ThinkingStyle.LowHighLevels)["reasoning_effort"]!.GetValue<string>());
         Assert.Equal(ThinkingStyle.Levels, Thinking.Style("{# 'off' #} {{ reasoning_effort | default('medium') }}"));
     }
 

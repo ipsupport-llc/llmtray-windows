@@ -27,7 +27,7 @@ public sealed record GgufLayout(IReadOnlyDictionary<string, string> Templates, l
 
     /// <summary>
     /// Elements per block and bytes per block of each tensor type (ggml's type_traits, as of the pinned
-    /// llama.cpp b13024). A type not here leaves the file's end unknown: it isn't judged.
+    /// llama.cpp b13669). A type not here leaves the file's end unknown: it isn't judged.
     /// </summary>
     static readonly Dictionary<uint, (ulong Elements, ulong Bytes)> Types = new()
     {
@@ -36,6 +36,7 @@ public sealed record GgufLayout(IReadOnlyDictionary<string, string> Templates, l
         [16] = (256, 66), [17] = (256, 74), [18] = (256, 98), [19] = (256, 50), [20] = (32, 18), [21] = (256, 110), [22] = (256, 82), [23] = (256, 136),
         [24] = (1, 1), [25] = (1, 2), [26] = (1, 4), [27] = (1, 8), [28] = (1, 8), [29] = (256, 56), [30] = (1, 2),
         [34] = (256, 54), [35] = (256, 66), [39] = (32, 17), [40] = (64, 36), [41] = (128, 18), [42] = (64, 18), [43] = (1, 1),
+        [143] = (128, 28),
     };
 
     /// <summary>Null when the file can't be read as a GGUF: llama-server says what's wrong with it.</summary>

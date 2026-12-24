@@ -22,6 +22,10 @@ template in its GGUF header (`tokenizer.chat_template`, cached per file):
   app's titles send false with off. Compaction and background work send
   `enable_thinking: false` alone, which the template reads as off; a
   server-wide default level in Extra server arguments would clash there.
+- `reasoning_effort` with `'low'` and `'high'` but neither `'medium'` nor
+  `'off'` (Mistral 5 Nano: low, high, max; added 2026-12-23): the picker has
+  Low and High. Off and Medium chosen for another model are sent and shown
+  as Low; the template raises on any other level.
 - `enable_thinking`, `<think>`, `<|channel>` or `<|think` (Qwen 3.5,
   Gemma 4, Nemotron, LFM2.5 Thinking): a budget. Off is
   `enable_thinking: false` alone (see below), or `thinking_budget_tokens: 0`

@@ -1,4 +1,4 @@
-b13024
+b13669
 llama
 llama4
 deci
@@ -27,6 +27,7 @@ qwen2moe
 qwen2vl
 sensenova_u1
 qwen3
+aion
 flint
 qwen3moe
 clover_moe
@@ -37,6 +38,7 @@ qwen35
 qwen35moe
 clef
 clef-omni
+clef2
 vllm-decision2
 qwen4exp
 phi2
@@ -90,6 +92,7 @@ glm-dsa
 bitnet
 t5
 t5encoder
+cohere_asr_v2
 jais
 jais2
 nemotron
@@ -133,6 +136,7 @@ gpt-oss
 lfm2
 lfm2moe
 lfm3
+quark
 zaya1
 dream
 smallthinker
@@ -154,6 +158,7 @@ eagle3
 dflash
 mistral4
 mistral-large4
+nemochonk
 paddleocr
 mimo2
 step35
@@ -178,6 +183,7 @@ tiny-voca
 k2-horizon
 beam
 ergo
+bienenelfe1
 kolibri1
 ricursive
 inkling2
