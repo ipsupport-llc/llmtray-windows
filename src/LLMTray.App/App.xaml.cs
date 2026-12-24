@@ -416,6 +416,8 @@ public partial class App : Application
         // A left click shows the chat, or hides it when it's already in front (Mac: the popover).
         tray.Activated += ToggleChat;
         tray.Menu = TrayMenu;
+        // Setup run by hand asks through the tray's window (the chat's only hides). Posted: quitting destroys that window.
+        tray.CloseRequested += () => Post(() => _ = QuitAsync());
         if (!tray.IsAdded) RetryTray();
 
         // Started at sign-in: only the tray icon until the user opens the chat.

@@ -49,8 +49,9 @@ OutputBaseFilename=LLMTray-{#AppVersion}-{#Arch}-setup
 Compression=lzma2/ultra64
 SolidCompression=yes
 ; A running LLMTray (and its llama-server) is closed through Restart Manager;
-; the app's own updater runs setup only after it has exited.
-CloseApplications=yes
+; the app's own updater runs setup only after it has exited. Up to 0.1.17-beta.3
+; the app didn't close when asked: "force" ends one that is still there after that.
+CloseApplications=force
 CloseApplicationsFilter=*.exe,*.dll
 RestartApplications=no
 VersionInfoVersion={#NumVersion}

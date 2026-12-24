@@ -426,7 +426,15 @@ jobs:
           } until ($models -or (Get-Date) -gt $deadline)
           if (-not $models) { throw 'the installed app did not serve the API' }
           Write-Host "installed API up"
-          Stop-Process -Name LLMTray -Force
+          # Setup run by hand while LLMTray runs: the app closes itself when asked (setup would end it
+          # only after Restart Manager's 30 seconds), and the install goes through.
+          $app = Get-Process LLMTray
+          $app | ForEach-Object { $null = $_.Handle }
+          $p = Start-Process $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "setup over the running app exited with $($p.ExitCode)" }
+          if ($app | Where-Object { -not $_.HasExited }) { throw 'setup left the old app running' }
+          $app | ForEach-Object { Write-Host "closed by setup: exit code $($_.ExitCode), at $($_.ExitTime)" }
+          if ($app | Where-Object { $_.ExitCode -ne 0 }) { throw 'the app was ended, it did not close itself' }
           Start-Sleep -Seconds 3
           $u = Start-Process (Join-Path $dir 'unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
           if ($u.ExitCode -ne 0) { throw "uninstall exited with $($u.ExitCode)" }
