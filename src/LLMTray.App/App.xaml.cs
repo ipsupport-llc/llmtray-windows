@@ -412,7 +412,8 @@ public partial class App : Application
         });
         control.Start();
 
-        tray = new TrayIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"), "LLMTray");
+        // Setup run by hand asks through the tray's window (the chat's only hides). Posted: quitting destroys that window.
+        tray = new TrayIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"), "LLMTray", () => Post(() => _ = QuitAsync()));
         // A left click shows the chat, or hides it when it's already in front (Mac: the popover).
         tray.Activated += ToggleChat;
         tray.Menu = TrayMenu;

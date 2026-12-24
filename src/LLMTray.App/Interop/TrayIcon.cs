@@ -29,9 +29,17 @@ sealed class TrayIcon : IDisposable
     /// <summary>Version 4 accepted: a click comes as NIN_SELECT (and also WM_LBUTTONUP, ignored then).</summary>
     bool version4;
 
-    public TrayIcon(string iconPath, string tooltip)
+    readonly Action closeRequested;
+
+    /// <param name="closeRequested">
+    /// Another program asks LLMTray to close: setup through Restart Manager,
+    /// or taskkill. Called inside the message, from the window's creation on;
+    /// it must quit later, not at once.
+    /// </param>
+    public TrayIcon(string iconPath, string tooltip, Action closeRequested)
     {
         this.tooltip = tooltip;
+        this.closeRequested = closeRequested;
         wndProc = WindowProc;
         var instance = Native.GetModuleHandleW(null);
         var wc = new Native.WNDCLASSEXW
@@ -146,6 +154,14 @@ sealed class TrayIcon : IDisposable
             Add();
             return IntPtr.Zero;
         }
+        // Restart Manager's WM_ENDSESSION carries ENDSESSION_CLOSEAPP; without it the user signs out, and Windows ends
+        // the app itself. WM_CLOSE left to Windows would only destroy this window: the icon gone, the app still there.
+        if (message == Native.WM_CLOSE
+            || message == Native.WM_ENDSESSION && wParam != IntPtr.Zero && (lParam.ToInt64() & Native.ENDSESSION_CLOSEAPP) != 0)
+        {
+            closeRequested();
+            return IntPtr.Zero;
+        }
         return Native.DefWindowProcW(hwnd, message, wParam, lParam);
     }
 
@@ -211,6 +227,7 @@ sealed class TrayIcon : IDisposable
         public const uint NIF_MESSAGE = 0x1, NIF_ICON = 0x2, NIF_TIP = 0x4, NIF_SHOWTIP = 0x80;
         public const uint NOTIFYICON_VERSION_4 = 4;
         public const uint WM_LBUTTONUP = 0x0202, WM_CONTEXTMENU = 0x007B, NIN_SELECT = 0x0400, NIN_KEYSELECT = 0x0401;
+        public const uint WM_CLOSE = 0x0010, WM_ENDSESSION = 0x0016, ENDSESSION_CLOSEAPP = 0x1;
         public const uint MF_STRING = 0x0, MF_GRAYED = 0x1, MF_CHECKED = 0x8, MF_POPUP = 0x10, MF_SEPARATOR = 0x800;
         public const uint TPM_RIGHTBUTTON = 0x2, TPM_NONOTIFY = 0x80, TPM_RETURNCMD = 0x100;
         public const uint IMAGE_ICON = 1, LR_LOADFROMFILE = 0x10;
