@@ -32,6 +32,10 @@ foreach ($backend in $pins.assets.$Rid.PSObject.Properties) {
     $server = Get-ChildItem $unpacked -Recurse -Filter llama-server.exe | Select-Object -First 1
     if (-not $server) { throw "$($asset.file) has no llama-server.exe" }
     Move-Item $server.DirectoryName $dir
+    # Only CPU and Vulkan ship. The ARM64 Vulkan zip also carries the OpenCL backend, a plugin that
+    # needs an OpenCL.dll Windows doesn't have; the check at the end shows nothing else imports it.
+    $opencl = Join-Path $dir 'ggml-opencl.dll'
+    if (Test-Path $opencl) { Remove-Item $opencl }
     Write-Host "$($backend.Name): $dir"
 }
 
