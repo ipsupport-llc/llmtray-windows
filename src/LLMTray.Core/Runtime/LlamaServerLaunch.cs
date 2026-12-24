@@ -14,7 +14,7 @@ public sealed record ServerOptions(int ContextSize = 0, string KvCacheType = "f1
 /// <summary>The llama-server command line for one model (adr/0001).</summary>
 public static class LlamaServerLaunch
 {
-    /// <summary>llama-server's flags (b13024) that choose a draft model.</summary>
+    /// <summary>llama-server's flags (b13669) that choose a draft model.</summary>
     static readonly HashSet<string> DrafterFlags = new(StringComparer.Ordinal)
     {
         "-md", "--model-draft", "--spec-draft-model", "-hfd", "-hfrd", "--hf-repo-draft", "--spec-draft-hf",
