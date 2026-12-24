@@ -332,7 +332,7 @@ public partial class App : Application
         mcpStore.Changed += () => Post(() => McpChanged?.Invoke());
         var runtimeRoot = RuntimeRoot;
         // The model as the folder has it now: a drafter downloaded since it was listed counts (adr/0029).
-        Host = new ModelHost(launcher, () => LlamaRuntime.Find(runtimeRoot), m => Profiles.ResolvedFor(m.FullPath).OptionsFor(Fresh(m)),
+        Host = new ModelHost(launcher, () => LlamaRuntime.Find(runtimeRoot), OptionsOf,
             Path.Combine(DataFolder, "logs"), deviceChoice: () => Settings.RunOn)
         {
             // adr/0030: data hidden in a model's files, commands or hidden instructions in its chat template.
@@ -696,7 +696,7 @@ public partial class App : Application
         get
         {
             if (Host.State is not { Status: HostStatus.Running, Model: { } model } || Host.RunningOptions is not { } running) return false;
-            var wanted = Profiles.ResolvedFor(model.FullPath).OptionsFor(Fresh(model));
+            var wanted = OptionsOf(model);
             // The drafter that didn't load here (adr/0029): asking again would fail the same way. Another one would be new.
             if (Host.DraftLeftOut is { } left && string.Equals(wanted.Draft, left, StringComparison.OrdinalIgnoreCase)) wanted = wanted with { Draft = null };
             return running != wanted;
@@ -748,6 +748,26 @@ public partial class App : Application
             // The host's state carries the message; the window shows it.
             AskIfRefused(model);
         }
+    }
+
+    /// <summary>What a load of this model starts with: its profile, and the settings for every model.</summary>
+    ServerOptions OptionsOf(ModelEntry model) =>
+        Profiles.ResolvedFor(model.FullPath).OptionsFor(Fresh(model)) with { ExpertsOnDisk = Settings.ExpertsOnDisk && HasExperts(model) };
+
+    readonly System.Collections.Concurrent.ConcurrentDictionary<(string Path, long Size), bool> experts = new();
+
+    /// <summary>Read from the file's header once; a model without experts loads the same whatever the setting, and offers no restart.</summary>
+    bool HasExperts(ModelEntry model) =>
+        experts.GetOrAdd((model.FullPath, model.SizeBytes), key => LLMTray.Core.Licenses.GgufMetadata.HasExperts(key.Path));
+
+    /// <summary>Settings › Server (adr/0033): used from the next load, which tries the graphics card again.</summary>
+    public void SetExpertsOnDisk(bool on)
+    {
+        if (Settings.ExpertsOnDisk == on) return;
+        UpdateSettings(Settings with { ExpertsOnDisk = on });
+        Host.ForgetWhatWorked();
+        // The bar that offers a restart follows, as for a profile's change.
+        ProfilesChanged?.Invoke();
     }
 
     /// <summary>Settings › Models › "Run models on" (adr/0028): used from the next load; the next load starts over from the chosen device.</summary>

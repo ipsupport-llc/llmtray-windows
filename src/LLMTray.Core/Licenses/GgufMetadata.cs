@@ -90,6 +90,31 @@ public static class GgufMetadata
         return found;
     }
 
+    /// <summary>Whether the model is a mixture of experts (<c>&lt;architecture&gt;.expert_count</c> above 0); false when it can't be read.</summary>
+    public static bool HasExperts(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16);
+            using var reader = new BinaryReader(stream, Encoding.UTF8);
+            if (reader.ReadUInt32() != 0x46554747) return false; // "GGUF"
+            if (reader.ReadUInt32() < 2) return false;
+            reader.ReadUInt64(); // tensors
+            var count = reader.ReadUInt64();
+            for (ulong i = 0; i < count; i++)
+            {
+                var key = ReadString(reader);
+                var type = reader.ReadUInt32();
+                if (type == 4 && key.EndsWith(".expert_count", StringComparison.Ordinal)) return reader.ReadUInt32() > 0;
+                Skip(reader, type);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or EndOfStreamException or InvalidDataException)
+        {
+        }
+        return false;
+    }
+
     static string ReadString(BinaryReader reader)
     {
         var length = reader.ReadUInt64();

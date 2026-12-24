@@ -9,7 +9,9 @@ namespace LLMTray.Core.Runtime;
 /// <param name="Parallel">Requests answered at once; 0: llama-server's own choice.</param>
 /// <param name="ExtraArguments">More flags as the user wrote them, last.</param>
 /// <param name="Draft">The MTP drafter to speculate with (adr/0029), or null.</param>
-public sealed record ServerOptions(int ContextSize = 0, string KvCacheType = "f16", int Parallel = 0, string ExtraArguments = "", string? Draft = null);
+/// <param name="ExpertsOnDisk">Set only for a mixture-of-experts model: one that doesn't fit the graphics card reads its experts from the disk (adr/0033).</param>
+public sealed record ServerOptions(int ContextSize = 0, string KvCacheType = "f16", int Parallel = 0, string ExtraArguments = "", string? Draft = null,
+    bool ExpertsOnDisk = false);
 
 /// <summary>The llama-server command line for one model (adr/0001).</summary>
 public static class LlamaServerLaunch
@@ -48,9 +50,25 @@ public static class LlamaServerLaunch
     /// <summary>The environment variable llama-server reads its API key from.</summary>
     public const string ApiKeyVariable = "LLAMA_API_KEY";
 
+    /// <summary>
+    /// The flags that leave a model's experts on the disk (adr/0033), for one try to load it. llama.cpp decides
+    /// itself: a model that fits the card loads as before. Nothing on the CPU: there the
+    /// model file is mapped, and what isn't in the RAM is read from the disk anyway.
+    /// </summary>
+    public static IReadOnlyList<string> DiskArguments(ServerOptions options, ModelEntry model, LoadAttempt attempt)
+    {
+        if (!options.ExpertsOnDisk || attempt.Backend.Name == "cpu") return [];
+        // For a built-in card llama.cpp reads the whole file into the RAM, which is what this is to avoid.
+        // Only when the model is bigger than the card may use: a mapped one that fits would be there twice.
+        // Cards that couldn't be listed may be built in; for others mapping is what llama.cpp does anyway.
+        var mapped = attempt.Devices.Count == 0 || attempt.Devices.Any(d => DevicePlan.IsIntegrated(d.Description)) && model.SizeBytes > attempt.Devices.Sum(d => d.FreeMiB) << 20;
+        return mapped ? ["--moe-cache-fit", "--load-mode", "mmap"] : ["--moe-cache-fit"];
+    }
+
+    /// <param name="disk"><see cref="DiskArguments"/>.</param>
     /// <param name="devices">The cards to run on (llama.cpp's names, "Vulkan0"); none: llama.cpp's own pick (adr/0028).</param>
     public static LaunchPlan Build(string serverExecutable, ModelEntry model, int port, string apiKey, string? logFile, ServerOptions options,
-        IReadOnlyList<string>? devices = null)
+        IReadOnlyList<string>? devices = null, IReadOnlyList<string>? disk = null)
     {
         var args = new List<string>
         {
@@ -82,6 +100,7 @@ public static class LlamaServerLaunch
         {
             args.AddRange(["--device", string.Join(",", devices)]);
         }
+        if (disk is not null) args.AddRange(disk);
         if (logFile is not null)
         {
             args.AddRange(["--log-file", logFile]);

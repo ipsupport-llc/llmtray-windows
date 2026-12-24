@@ -566,7 +566,8 @@ public sealed class ModelHost : IAsyncDisposable
                 var port = FreePort();
                 var key = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
                 RotateLog();
-                var plan = LlamaServerLaunch.Build(backend.ServerPath, model, port, key, LogFile, tried, [.. attempt.Devices.Select(d => d.Id)]);
+                var plan = LlamaServerLaunch.Build(backend.ServerPath, model, port, key, LogFile, tried, [.. attempt.Devices.Select(d => d.Id)],
+                    LlamaServerLaunch.DiskArguments(tried, model, attempt));
                 IChildProcess process;
                 try
                 {

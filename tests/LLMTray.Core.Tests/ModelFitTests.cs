@@ -66,4 +66,62 @@ public class ModelFitTests
         Assert.Equal(1 * GB, used.Graphics("NVIDIA GeForce RTX 4070"));
         Assert.Equal(5 * GB, used.Graphics("Intel(R) UHD Graphics 770"));
     }
+
+    [Fact]
+    public void ExpertsOnDiskIsAskedOfTheCardsOnly()
+    {
+        var model = new ModelEntry("moe", "moe.gguf", "/m/moe.gguf", null, 20 * GB);
+        var gpu = new LlamaBackend("vulkan", "s");
+        var on = new ServerOptions(ExpertsOnDisk: true);
+        var card = new[] { Card("Vulkan0", "NVIDIA GeForce RTX 4070", 12) };
+        var builtIn = new[] { Card("Vulkan0", "Intel(R) UHD Graphics 770", 16) };
+        Assert.Empty(LlamaServerLaunch.DiskArguments(new ServerOptions(), model, new LoadAttempt(gpu, card, card)));
+        Assert.Empty(LlamaServerLaunch.DiskArguments(on, model, new LoadAttempt(new LlamaBackend("cpu", "s"), [], [])));
+        Assert.Equal(["--moe-cache-fit"], LlamaServerLaunch.DiskArguments(on, model, new LoadAttempt(gpu, card, card)));
+        // A built-in card: mapped only when it's bigger than the card may use.
+        Assert.Equal(["--moe-cache-fit", "--load-mode", "mmap"], LlamaServerLaunch.DiskArguments(on, model, new LoadAttempt(gpu, builtIn, builtIn)));
+        Assert.Equal(["--moe-cache-fit"], LlamaServerLaunch.DiskArguments(on, model with { SizeBytes = 8 * GB }, new LoadAttempt(gpu, builtIn, builtIn)));
+        // The user's own flags come after ours, so they win.
+        var args = LlamaServerLaunch.Build("s", model, 1, "k", null, on with { ExtraArguments = "--load-mode none" }, ["Vulkan0"], ["--moe-cache-fit"]).Arguments.ToList();
+        Assert.True(args.IndexOf("--moe-cache-fit") > 0 && args.IndexOf("--moe-cache-fit") < args.IndexOf("--load-mode"));
+    }
+
+    [Fact]
+    public void AMixtureOfExpertsIsToldByItsHeader()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            void Write(uint? experts)
+            {
+                using var w = new BinaryWriter(File.Create(path));
+                void Key(string key, uint type)
+                {
+                    w.Write((ulong)key.Length);
+                    w.Write(System.Text.Encoding.UTF8.GetBytes(key));
+                    w.Write(type);
+                }
+                w.Write(0x46554747u);
+                w.Write(3u);
+                w.Write(0UL);
+                w.Write(experts is null ? 1UL : 2UL);
+                Key("qwen4exp.block_count", 4);
+                w.Write(40u);
+                if (experts is not { } n) return;
+                Key("qwen4exp.expert_count", 4);
+                w.Write(n);
+            }
+            Write(128);
+            Assert.True(Licenses.GgufMetadata.HasExperts(path));
+            Write(0);
+            Assert.False(Licenses.GgufMetadata.HasExperts(path));
+            Write(null);
+            Assert.False(Licenses.GgufMetadata.HasExperts(path));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+        Assert.False(Licenses.GgufMetadata.HasExperts(path));
+    }
 }
