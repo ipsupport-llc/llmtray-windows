@@ -31,6 +31,8 @@ public class ModelFitTests
         var both = new[] { Card("Vulkan0", "Intel(R) UHD Graphics 770", 16), Card("Vulkan1", "NVIDIA GeForce RTX 4070", 12) };
         Assert.Equal(12 * GB, PcMemory.Of(32 * GB, both, DeviceChoice.Automatic).Cards);
         Assert.Equal(0, PcMemory.Of(32 * GB, both, DeviceChoice.Cpu).Cards);
+        // Nor does what the wizard goes by, when models run on the CPU only.
+        Assert.Equal(ModelFitLevel.Unlikely, ModelFit.Of(12 * GB, PcMemory.Of(8 * GB, both, DeviceChoice.Cpu), minMemoryGB: 16));
         Assert.Equal(0, PcMemory.Of(32 * GB, both, DeviceChoice.Card(both[0], both)).Cards);
         Assert.Equal(16 * GB, PcMemory.Of(32 * GB, both, DeviceChoice.Automatic).LargestCard);
     }

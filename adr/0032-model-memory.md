@@ -28,3 +28,5 @@ Status: accepted (2026-12-23, the maintainer).
 
 An estimate goes by the file's size. The context's memory isn't in it, so a
 long context can still not fit. No marks are shown until the cards are listed.
+A repository found in "All models" is marked once its files are listed: asking
+for the files of every hit would be dozens of requests per search.

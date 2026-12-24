@@ -119,7 +119,12 @@ sealed class ModelsWindow : Window
         // Back from Explorer, where files may have been deleted: the free space is looked at again.
         Activated += (_, e) =>
         {
-            if (e.WindowActivationState != WindowActivationState.Deactivated && !IsClosed) OnModels();
+            if (e.WindowActivationState != WindowActivationState.Deactivated && !IsClosed)
+            {
+                OnModels();
+                // Or from Settings, where models may run on another card now.
+                if (pc is not null) _ = LookAtPcAsync();
+            }
         };
         AppWindow.Closing += (_, _) =>
         {
@@ -144,7 +149,7 @@ sealed class ModelsWindow : Window
         try
         {
             var found = await App.Current.PcMemoryAsync();
-            if (IsClosed) return;
+            if (IsClosed || found == pc) return;
             pc = found;
             foreach (var row in published.Values.SelectMany(r => r).Concat(shown).Distinct()) row.RenderFit();
             // In "All models" nothing is ordered by it.
@@ -500,7 +505,7 @@ sealed class ModelsWindow : Window
                 mark.Show(ModelFit.Of(size, pc, Featured?.MinMemoryGB ?? 0));
                 marks.Children.Add(mark.Element);
             }
-            foreach (var (mark, bytes) in choiceMarks) mark.Show(ModelFit.Of(bytes, pc, bytes == Featured?.File.Size ? Featured.MinMemoryGB : 0));
+            foreach (var (mark, bytes) in choiceMarks) mark.Show(ModelFit.Of(bytes, pc, bytes == Featured?.TotalSize ? Featured.MinMemoryGB : 0));
         }
 
         public void Update(DownloadState state, bool disk)
@@ -544,7 +549,8 @@ sealed class ModelsWindow : Window
                 if (Runs)
                 {
                     Render(source, pinned, remote, choices);
-                    if (Featured is null && choices.Count > 0) size = choices.Min(c => c.Size);
+                    // With the projector, as it's downloaded unless that's unchecked.
+                    if (Featured is null && choices.Count > 0) size = choices.Min(c => c.Size) + (ModelChoice.Projector(remote)?.Size ?? 0);
                 }
                 RenderFit();
             }
@@ -615,7 +621,7 @@ sealed class ModelsWindow : Window
                 var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
                 text.Children.Add(new TextBlock { Text = choice.Name, TextWrapping = TextWrapping.Wrap });
                 var fit = new FitMark();
-                choiceMarks.Add((fit, choice.Size));
+                choiceMarks.Add((fit, choice.Size + (eyes?.Size ?? 0)));
                 text.Children.Add(Ui.Horizontal(Ui.Caption(Ui.Size(choice.Size) + parts), fit.Element));
                 row.Children.Add(text);
                 var cell = new StackPanel { VerticalAlignment = VerticalAlignment.Center };

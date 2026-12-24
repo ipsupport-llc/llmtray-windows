@@ -5,16 +5,16 @@ namespace LLMTray.Core.Models;
 /// <summary>The memory a model can use on this PC.</summary>
 /// <param name="System">The PC's RAM, all of it, not what's free now.</param>
 /// <param name="Cards">The own memory of the graphics cards models run on; 0 without one. A built-in card's is the RAM, so it isn't counted.</param>
-/// <param name="LargestCard">The most any one card reports, a built-in one too: what the setup wizard goes by.</param>
+/// <param name="LargestCard">The most any one card reports, a built-in one too: what the setup wizard goes by. 0 when models run on the CPU only.</param>
 public sealed record PcMemory(long System, long Cards, long LargestCard)
 {
     /// <param name="devices">The cards llama.cpp sees; null when they couldn't be listed.</param>
     /// <param name="runOn">Settings' "Run models on" (<see cref="DeviceChoice"/>).</param>
     public static PcMemory Of(long system, IReadOnlyList<GpuDevice>? devices, string runOn)
     {
-        var all = devices ?? [];
+        var all = runOn == DeviceChoice.Cpu ? [] : devices ?? [];
         var largest = all.Count == 0 ? 0 : all.Max(d => d.TotalMiB) << 20;
-        var own = runOn == DeviceChoice.Cpu ? [] : all.Where(d => !DevicePlan.IsIntegrated(d.Description)).ToList();
+        var own = all.Where(d => !DevicePlan.IsIntegrated(d.Description)).ToList();
         // One chosen card; not connected now, the others take over (adr/0028).
         if (DeviceChoice.Find(runOn, all) is { } chosen) own = DevicePlan.IsIntegrated(chosen.Description) ? [] : [chosen];
         return new(system, own.Sum(d => d.TotalMiB) << 20, largest);
