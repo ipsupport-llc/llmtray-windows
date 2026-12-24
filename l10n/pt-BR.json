@@ -531,7 +531,7 @@
  "{0} on disk. This removes:\n{1}": "{0} no disco. Isto remove:\n{1}",
  "{0} parts of chats to read.": "{0} partes de conversas para ler.",
  "{0} runs with the launch settings it started with. Restart it to use its profile's new ones; requests in progress are cut off.": "{0} é executado com as configurações de inicialização com que foi iniciado. Reinicie-o para usar as novas configurações do perfil; requisições em andamento serão interrompidas.",
- "{0} runs with the launch settings it started with. Restart it to use the new ones; requests in progress are cut off.": "{0} executa com os ajustes de inicialização com os quais foi iniciado. Reinicie-o para usar os novos; as solicitações em andamento serão interrompidas.",
+ "{0} runs with the launch settings it started with. Restart it to use the new ones; requests in progress are cut off.": "{0} está em execução com os ajustes de inicialização com os quais foi iniciado. Reinicie-o para usar os novos; as solicitações em andamento serão interrompidas.",
  "{0} wants to use {1}.": "{0} quer usar {1}.",
  "{0} wasn't added: {1}": "{0} não foi adicionado: {1}",
  "{0} wasn't deleted: {1}": "{0} não foi excluído: {1}",

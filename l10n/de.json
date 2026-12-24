@@ -464,7 +464,7 @@
  "What a New Chat Gets": "Was ein neuer Chat erhält",
  "What a New Chat Gets (about {0} tokens)": "Was ein neuer Chat erhält (etwa {0} Tokens)",
  "What every chat in this project should know or do: the subject, the style, what to avoid. Sent with each message.": "Was jeder Chat in diesem Projekt wissen oder tun sollte: Thema, Stil, was vermieden werden soll. Wird mit jeder Nachricht gesendet.",
- "What the running model takes: its weights, the context and working memory.": "Was das laufende Modell benötigt: seine Gewichte, den Kontext und den Arbeitsspeicher.",
+ "What the running model takes: its weights, the context and working memory.": "Was das laufende Modell belegt: seine Gewichte, den Kontext und den Speicher für Berechnungen.",
  "What to call you": "Wie Sie genannt werden sollen",
  "What to collect": "Was gesammelt werden soll",
  "What's sent (today's report so far)": "Was gesendet wurde (heutiger Bericht bisher)",
