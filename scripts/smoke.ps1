@@ -156,18 +156,20 @@ try {
 
         $window = $A::RootElement.FindFirst($Scope::Children, (New-Object System.Windows.Automation.PropertyCondition($NameProp, 'LLMTray')))
         (Wait-Element $window { $args[0].Current.Name -eq 'Get models…' -and $args[0].Current.ControlType -eq [System.Windows.Automation.ControlType]::Button } 'Get models…').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-        # The reachability check must be over, or it could switch the source back.
-        Wait-Element $window { $args[0].Current.Name -like 'Hugging Face: *Kaggle: reachable*' } 'Kaggle reachable' | Out-Null
-        (Wait-Element $window { $args[0].Current.Name -eq 'Kaggle' } 'Kaggle').GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
-        $text = Wait-Element $window { $args[0].Current.Name -like 'Gemma 4 E2B*' } 'Gemma 4 E2B'
-        $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
-        $item = $text
-        while ($item -and $item.Current.ControlType -ne [System.Windows.Automation.ControlType]::ListItem) { $item = $walker.GetParent($item) }
-        if (-not $item) { throw 'no list item around Gemma 4 E2B' }
-        $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
-        Start-Sleep -Seconds 1
+        $get = Wait-Element $A::RootElement { $args[0].Current.Name -eq "Get models $([char]0x2014) LLMTray" -and $args[0].Current.ControlType -eq [System.Windows.Automation.ControlType]::Window } 'the Get models window'
+        # Opened by hand, the source isn't switched back by the reachability check.
+        $source = Wait-Element $get { $args[0].Current.Name -eq 'Source' -and $args[0].Current.ControlType -eq [System.Windows.Automation.ControlType]::ComboBox } 'Source'
+        $source.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+        (Wait-Element $source { $args[0].Current.Name -eq 'Kaggle' -and $args[0].Current.ControlType -eq [System.Windows.Automation.ControlType]::ListItem } 'Kaggle').GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        $source.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse()
+        $search = (Wait-Element $get { $args[0].Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit } 'the search box').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+        # LFM3 isn't in the app's own list: seen, the account's live one has come and the rows stay.
+        $search.SetValue('lfm3')
+        Wait-Element $get { $args[0].Current.Name -eq 'LFM3-1.7B' } 'LFM3-1.7B, asked live' | Out-Null
+        $search.SetValue('gemma e2b')
+        $item = Wait-Element $get { $args[0].Current.Name -like 'Gemma 4 E2B*' -and $args[0].Current.ControlType -eq [System.Windows.Automation.ControlType]::ListItem } 'Gemma 4 E2B'
         Save-Screenshot '5-kaggle-chosen'
-        (Wait-Element $window { $args[0].Current.Name -eq 'Download' } 'Download').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        (Wait-Element $item { $args[0].Current.Name -eq 'Download' } 'Download').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
         Start-Sleep -Seconds 15
         Save-Screenshot '6-downloading'
 
@@ -187,6 +189,8 @@ try {
         $package = Get-AppxPackage IPSupportLLC.LLMTray
         $settings = Get-Content (Join-Path $env:LOCALAPPDATA "Packages\$($package.PackageFamilyName)\LocalState\settings.json") -Raw | ConvertFrom-Json
         if ($settings.downloadSource -ne 1) { throw "the download source is $($settings.downloadSource), not Kaggle (1)" }
+        Wait-Element $item { $args[0].Current.Name -eq 'Downloaded' } 'Downloaded, in its row' | Out-Null
+        $get.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern).Close()
         Write-Host "downloaded from Kaggle through the window: $wanted"
         # Not into the CI cache: the next run downloads it again.
         Remove-Item $gemma -Recurse -Force -ErrorAction SilentlyContinue
