@@ -92,6 +92,9 @@ public sealed record AppSettings
 
     /// <summary>Settings › Models › "Run models on" (adr/0028): <see cref="Runtime.DeviceChoice"/>'s auto, all, cpu or card:&lt;name&gt;.</summary>
     public string RunOn { get; init; } = Runtime.DeviceChoice.Automatic;
+
+    /// <summary>A mixture-of-experts model bigger than the graphics memory keeps its experts in the file and the most used ones on the card (adr/0033).</summary>
+    public bool ExpertsOnDisk { get; init; }
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]

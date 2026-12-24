@@ -30,6 +30,7 @@ and why.
 | [0030](0030-model-file-checks.md) | Checking a model's files before it loads: data hidden beside the weights, commands and hidden instructions in its chat template (accepted) |
 | [0031](0031-get-models-window.md) | Get models: a window of its own instead of a dialog; our models asked live from our account, newest first; every model its own Download and progress; models the shipped llama.cpp doesn't know are said so before the download (accepted) |
 | [0032](0032-model-memory.md) | Memory: each model marked by how it fits this PC (RAM and the cards' own memory), the wizard's pick recommended in Get models, and what the running model takes (accepted) |
+| [0033](0033-experts-on-disk.md) | Mixture-of-experts models bigger than the graphics memory: experts read from the model file, the most used ones cached on the card (llama.cpp's `--moe-cache-fit`), off by default (accepted) |
 | [0016](0016-folder-tools.md) | Folder tools (Mac adr/0014): granted folders only, every change approved item by item, Recycle Bin, journal and Undo (accepted) |
 
 New ADR: next number, one topic, the decision first, then why.
