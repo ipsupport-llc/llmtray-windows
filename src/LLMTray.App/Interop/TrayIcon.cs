@@ -29,9 +29,17 @@ sealed class TrayIcon : IDisposable
     /// <summary>Version 4 accepted: a click comes as NIN_SELECT (and also WM_LBUTTONUP, ignored then).</summary>
     bool version4;
 
-    public TrayIcon(string iconPath, string tooltip)
+    readonly Action closeRequested;
+
+    /// <param name="closeRequested">
+    /// Another program asks LLMTray to close: setup through Restart Manager,
+    /// or taskkill. Called inside the message, from the window's creation on;
+    /// it must quit later, not at once.
+    /// </param>
+    public TrayIcon(string iconPath, string tooltip, Action closeRequested)
     {
         this.tooltip = tooltip;
+        this.closeRequested = closeRequested;
         wndProc = WindowProc;
         var instance = Native.GetModuleHandleW(null);
         var wc = new Native.WNDCLASSEXW
@@ -71,12 +79,6 @@ sealed class TrayIcon : IDisposable
     }
 
     public event Action? Activated;
-
-    /// <summary>
-    /// Another program asks LLMTray to close: setup through Restart Manager,
-    /// or taskkill. Raised inside the message; the handler quits later.
-    /// </summary>
-    public event Action? CloseRequested;
 
     /// <summary>Builds the right-click menu each time it opens.</summary>
     public Func<IReadOnlyList<TrayMenuItem>>? Menu { get; set; }
@@ -157,7 +159,7 @@ sealed class TrayIcon : IDisposable
         if (message == Native.WM_CLOSE
             || message == Native.WM_ENDSESSION && wParam != IntPtr.Zero && (lParam.ToInt64() & Native.ENDSESSION_CLOSEAPP) != 0)
         {
-            CloseRequested?.Invoke();
+            closeRequested();
             return IntPtr.Zero;
         }
         return Native.DefWindowProcW(hwnd, message, wParam, lParam);

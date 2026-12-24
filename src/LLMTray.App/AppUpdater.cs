@@ -276,12 +276,12 @@ sealed class AppUpdater
         if (Kind == InstallKind.Installer)
         {
             // The new installer, silent, once this process is gone; it closes
-            // nothing else and starts nothing: the script starts the app.
+            // nothing else by force and starts nothing: the script starts the app.
             // Setup deletes nothing until its files are in (adr/0007); if it
             // fails, the launcher starts whatever app\ holds and the update
             // can be run again by hand.
             await RestartAsync(update,
-                $"start \"\" /wait \"{Cmd(file)}\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS",
+                $"start \"\" /wait \"{Cmd(file)}\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /NOFORCECLOSEAPPLICATIONS",
                 $"start \"\" \"{Cmd(Path.Combine(InstallRoot, "LLMTray.exe"))}\"");
             return;
         }
