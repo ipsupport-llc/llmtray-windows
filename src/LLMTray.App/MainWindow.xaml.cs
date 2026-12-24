@@ -352,7 +352,7 @@ public sealed partial class MainWindow : Window
                 Ui.Value(Status.Device(state) ?? "—")),
             Ui.Row(L.T("Memory in use"), L.T("What the running model takes: its weights, the context and working memory."), memoryInUse),
             Ui.Row(L.T("Run models bigger than the graphics memory from the disk"),
-                L.T("For mixture-of-experts models (Qwen 4 35B A3B, Gemma 4 26B A4B, Mistral 5 Nano). One that doesn't fit the graphics card keeps its most used experts there and reads the others from the model file as it needs them, from the RAM while they are in it and from the disk otherwise. Slower than a model that fits, and best on an SSD. Other models load as before. Takes effect at the next load."),
+                L.T("For mixture-of-experts models (Qwen 4 35B A3B, Gemma 4 26B A4B, Mistral 5 Nano). One that doesn't fit the graphics card leaves its experts in the model file and reads them as it needs them, from the RAM while they are in it and from the disk otherwise; the card keeps the most used ones if it has room. Slower than a model that fits, and best on an SSD. Other models load as before. Takes effect at the next load."),
                 Ui.Toggle(app.Settings.ExpertsOnDisk, app.SetExpertsOnDisk, L.T("Run models bigger than the graphics memory from the disk"))));
 
         foreach (var part in StatisticsPart()) yield return part;

@@ -85,4 +85,43 @@ public class ModelFitTests
         var args = LlamaServerLaunch.Build("s", model, 1, "k", null, on with { ExtraArguments = "--load-mode none" }, ["Vulkan0"], ["--moe-cache-fit"]).Arguments.ToList();
         Assert.True(args.IndexOf("--moe-cache-fit") > 0 && args.IndexOf("--moe-cache-fit") < args.IndexOf("--load-mode"));
     }
+
+    [Fact]
+    public void AMixtureOfExpertsIsToldByItsHeader()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            void Write(uint? experts)
+            {
+                using var w = new BinaryWriter(File.Create(path));
+                void Key(string key, uint type)
+                {
+                    w.Write((ulong)key.Length);
+                    w.Write(System.Text.Encoding.UTF8.GetBytes(key));
+                    w.Write(type);
+                }
+                w.Write(0x46554747u);
+                w.Write(3u);
+                w.Write(0UL);
+                w.Write(experts is null ? 1UL : 2UL);
+                Key("qwen4exp.block_count", 4);
+                w.Write(40u);
+                if (experts is not { } n) return;
+                Key("qwen4exp.expert_count", 4);
+                w.Write(n);
+            }
+            Write(128);
+            Assert.True(Licenses.GgufMetadata.HasExperts(path));
+            Write(0);
+            Assert.False(Licenses.GgufMetadata.HasExperts(path));
+            Write(null);
+            Assert.False(Licenses.GgufMetadata.HasExperts(path));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+        Assert.False(Licenses.GgufMetadata.HasExperts(path));
+    }
 }

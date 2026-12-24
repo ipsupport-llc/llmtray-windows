@@ -752,7 +752,13 @@ public partial class App : Application
 
     /// <summary>What a load of this model starts with: its profile, and the settings for every model.</summary>
     ServerOptions OptionsOf(ModelEntry model) =>
-        Profiles.ResolvedFor(model.FullPath).OptionsFor(Fresh(model)) with { ExpertsOnDisk = Settings.ExpertsOnDisk };
+        Profiles.ResolvedFor(model.FullPath).OptionsFor(Fresh(model)) with { ExpertsOnDisk = Settings.ExpertsOnDisk && HasExperts(model) };
+
+    readonly System.Collections.Concurrent.ConcurrentDictionary<(string Path, long Size), bool> experts = new();
+
+    /// <summary>Read from the file's header once; a model without experts loads the same whatever the setting, and offers no restart.</summary>
+    bool HasExperts(ModelEntry model) =>
+        experts.GetOrAdd((model.FullPath, model.SizeBytes), key => LLMTray.Core.Licenses.GgufMetadata.HasExperts(key.Path));
 
     /// <summary>Settings › Server (adr/0033): used from the next load, which tries the graphics card again.</summary>
     public void SetExpertsOnDisk(bool on)

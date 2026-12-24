@@ -197,14 +197,14 @@ sealed class Notices
         }
     }
 
-    /// <summary>The loaded model's profile changed a launch setting: a restart applies it (never automatic).</summary>
+    /// <summary>The loaded model's profile, or a setting for every model, changed how it's launched: a restart applies it (never automatic).</summary>
     void RenderRestart()
     {
         var app = App.Current;
         var state = app.Host.State;
         if (app.RestartNeeded && state.Model is { } model)
         {
-            restart.Message = L.F("{0} runs with the launch settings it started with. Restart it to use its profile's new ones; requests in progress are cut off.", model.Name);
+            restart.Message = L.F("{0} runs with the launch settings it started with. Restart it to use the new ones; requests in progress are cut off.", model.Name);
             restartButton.IsEnabled = !state.IsBusy;
             if (!restart.IsOpen) restart.IsOpen = true;
         }

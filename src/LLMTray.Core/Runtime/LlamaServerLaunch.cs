@@ -9,7 +9,7 @@ namespace LLMTray.Core.Runtime;
 /// <param name="Parallel">Requests answered at once; 0: llama-server's own choice.</param>
 /// <param name="ExtraArguments">More flags as the user wrote them, last.</param>
 /// <param name="Draft">The MTP drafter to speculate with (adr/0029), or null.</param>
-/// <param name="ExpertsOnDisk">A mixture-of-experts model that doesn't fit the graphics card reads its experts from the disk (adr/0033).</param>
+/// <param name="ExpertsOnDisk">Set only for a mixture-of-experts model: one that doesn't fit the graphics card reads its experts from the disk (adr/0033).</param>
 public sealed record ServerOptions(int ContextSize = 0, string KvCacheType = "f16", int Parallel = 0, string ExtraArguments = "", string? Draft = null,
     bool ExpertsOnDisk = false);
 
@@ -52,7 +52,7 @@ public static class LlamaServerLaunch
 
     /// <summary>
     /// The flags that leave a model's experts on the disk (adr/0033), for one try to load it. llama.cpp decides
-    /// itself: a model that fits the card, or one without experts, loads as before. Nothing on the CPU: there the
+    /// itself: a model that fits the card loads as before. Nothing on the CPU: there the
     /// model file is mapped, and what isn't in the RAM is read from the disk anyway.
     /// </summary>
     public static IReadOnlyList<string> DiskArguments(ServerOptions options, ModelEntry model, LoadAttempt attempt)
@@ -60,7 +60,8 @@ public static class LlamaServerLaunch
         if (!options.ExpertsOnDisk || attempt.Backend.Name == "cpu") return [];
         // For a built-in card llama.cpp reads the whole file into the RAM, which is what this is to avoid.
         // Only when the model is bigger than the card may use: a mapped one that fits would be there twice.
-        var mapped = attempt.Devices.Any(d => DevicePlan.IsIntegrated(d.Description)) && model.SizeBytes > attempt.Devices.Sum(d => d.FreeMiB) << 20;
+        // Cards that couldn't be listed may be built in; for others mapping is what llama.cpp does anyway.
+        var mapped = attempt.Devices.Count == 0 || attempt.Devices.Any(d => DevicePlan.IsIntegrated(d.Description)) && model.SizeBytes > attempt.Devices.Sum(d => d.FreeMiB) << 20;
         return mapped ? ["--moe-cache-fit", "--load-mode", "mmap"] : ["--moe-cache-fit"];
     }
 
